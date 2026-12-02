@@ -308,6 +308,10 @@ namespace MES.Web.Services
         /// <summary>[TARO-LAMHO-NC] Mã Taro ở NC máy loại trừ GIỮA chuỗi Gia công (HTSP làm hộ): NC đó. null = mã thường.
         ///   Vào = hàng Gia công giao theo NC cho HTSP làm NC này; không tính vào OK nhỏ nhất / Chưa làm / NG của HTSP.</summary>
         public string? LamHoNc   { get; set; }
+        /// <summary>[KCS-3K12-CHIA] Dòng thuộc cặp mã KCS chia nhau số lượng (3K1 + 3K2: mỗi chiếc làm 1 trong 2 mã) — khoá cặp. null = mã thường.</summary>
+        public string? ChiaUnit  { get; set; }
+        /// <summary>[KCS-3K12-CHIA] Chiếc đã ghi ở mã KIA của cặp (OK + NG) — chỉ để hiện câu giải thích trần WTS, không dùng tính số.</summary>
+        public decimal ChiaKhac  { get; set; }
     }
 
     /// <summary>[TARO-LAMHO-NC] 1 đoạn NC máy loại trừ liền nhau GIỮA chuỗi Gia công (sau nó còn NC thường) — hàng giao theo NC
@@ -803,6 +807,15 @@ namespace MES.Web.Services
         public static readonly string[] PrepCodes = { "1V", "1T", "1R", "1K", "1D", "1G" };
         public static bool IsPrepCode(string? code)
             => !string.IsNullOrWhiteSpace(code) && PrepCodes.Contains(code.Trim(), StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>[KCS-3K12-CHIA 2026-12-02] Cặp mã KCS chia nhau số lượng: mỗi chiếc làm 3K1 (kiểm 100% kích thước bản vẽ) HOẶC 3K2 (kích thước theo HDKT).
+        ///   OK của cặp = OK 3K1 + OK 3K2 (tính như 1 mã khi lấy OK nhỏ nhất — N5); trần WTS chung (3K1 + 3K2 ≤ hàng KCS nhận vào).
+        ///   Chỉ áp dụng khi quy trình KCS của PO có ĐỦ cả 2 mã (mỗi mã đúng 1 dòng chính); thiếu 1 mã = mã thường như cũ.
+        ///   Nguồn: KHÁCH 02/12 (chat qua Hùng: "max bàn giao = min của 3K3 so với tổng 3K1 và 3K2"; lệnh 1 chiếc chỉ làm 3K1);
+        ///   HÙNG 02/12 15:16 ("tổng 3K1 + 3K2 phải bằng số lượng PO… dù chưa xong thì max được đẩy đi là tổng 2 thằng đó"),
+        ///   15:26 (2K mã độc lập vẫn đủ số; tính theo số KCS nhận vào), 15:41 OK (cách A gắn cứng, không SQL).</summary>
+        public static readonly string[] KcsChiaCodes = { "3K1", "3K2" };
+        public const string KcsChiaKey = "3K1+3K2";
 
         /// <summary>[N21-NGW 2026-11-25] Dòng WTS theo luật N21: NG không vụ (không phải dòng rất cũ có chữ lý do) → NG ở WTS chưa báo lỗi.</summary>
         public static bool IsNgMoi(InWts w) => w.Ng != 0 && w.NgCaseId == null && !w.CuNg;
@@ -3158,6 +3171,7 @@ namespace MES.Web.Services
             //   Mỗi chiếc đi 1 trong 2 cách → OK của bộ = OK mã gộp + min OK các mã thành phần (thay cho OK từng mã khi lấy OK nhỏ nhất).
             //   Nguồn: KHÁCH 02/11 09:14 (3T thay bộ 3T1–3T3); HÙNG 05/11 15:37 OK "3T = min(3T1..3T3)" (cách tính gửi 03/11).
             var units = group == "HTSP" ? TaroGopUnits(inp, mains, G) : new List<(InCodeStep Gop, List<InCodeStep> Parts)>();
+            var chia = group == "KCS" ? KcsChiaPair(mains) : null;   // [KCS-3K12-CHIA] cặp 3K1 + 3K2 (null = không đủ cặp → mã thường như cũ)
             var lamHo = group == "HTSP" ? LamHoCodes(inp, row.LamHoRuns) : new Dictionary<string, string>();   // [TARO-LAMHO-NC]
             if (group == "HTSP")
             {   // [LAMHO-NCKEY 2026-11-08] NC Taro khớp 2 NC Gia công khác chữ (vd "3" / "NC003") → không ghép làm hộ; báo để sửa Part Master. Chỉ cảnh báo, không đổi số.
@@ -3192,7 +3206,10 @@ namespace MES.Web.Services
                     Note = prep ? "mã chuẩn bị — không tính số lượng" : m.StepName,
                     GopUnit = unit.Gop?.Code, IsGop = unit.Gop != null && ReferenceEquals(unit.Gop, m),   // [TARO-3T-GOP]
                     LamHoNc = m.Pg == "TARO" && lamHo.TryGetValue(m.Code.Trim(), out var lhNc) ? lhNc : null,   // [TARO-LAMHO-NC]
+                    ChiaUnit = chia != null && chia.Any(x => ReferenceEquals(x, m)) ? KcsChiaKey : null,   // [KCS-3K12-CHIA]
                 };
+                if (line.ChiaUnit != null)   // [KCS-3K12-CHIA] chỉ chữ
+                    line.Note = (line.Note == null ? "" : line.Note + " · ") + $"chia số lượng với {chia!.First(x => !ReferenceEquals(x, m)).Code}: mỗi chiếc làm 1 trong 2 mã, {string.Join(" + ", chia.Select(x => x.Code))} = hàng KCS nhận vào";
                 if (line.LamHoNc != null)
                     line.Note = (line.Note == null ? "" : line.Note + " · ") + $"Taro làm hộ {NcName(line.LamHoNc)} ({LamHoViTri(row, line.LamHoNc)}) — không tính vào Đã làm của HTSP";   // [G21-NOTE-TARO]
                 if (unit.Gop != null)
@@ -3208,9 +3225,20 @@ namespace MES.Web.Services
             // [TARO-LAMHO-NC] OK nhỏ nhất riêng từng NC Taro làm hộ (cùng cách tính, không vào Đã làm của HTSP)
             var lhMin = new Dictionary<string, (decimal ok, List<InWts> rows)>(StringComparer.OrdinalIgnoreCase);
             void LhTake(string nc, decimal ok, List<InWts> rows) { if (!lhMin.TryGetValue(nc, out var cur) || ok < cur.ok) lhMin[nc] = (ok, rows); }
+            var chiaDone = false;   // [KCS-3K12-CHIA]
             foreach (var m in steps.OrderBy(s => Array.IndexOf(pgs, s.Pg)).ThenBy(s => s.StepOrder))
             {
                 if (m.IsBackup || IsPrepCode(m.Code)) continue;
+                if (chia != null && chia.Any(x => ReferenceEquals(x, m)))
+                {   // [KCS-3K12-CHIA] cặp chia số lượng = 1 đơn vị, OK = OK 3K1 + OK 3K2 (xét ở vị trí mã đầu tiên của cặp)
+                    if (chiaDone) continue;
+                    chiaDone = true;
+                    var cs = chia.Select(x => info[x]).ToList();
+                    var cOk = cs.Sum(x => x.ok);
+                    if (min == null || cOk < min.Value.ok)
+                        min = (cOk, cs.SelectMany(x => x.rows).ToList(), cs.Select(x => x.line).ToList(), $"KCS {string.Join(" + ", chia.Select(x => x.Code))} (chia)");
+                    continue;
+                }
                 var unit = units.FirstOrDefault(u => ReferenceEquals(u.Gop, m) || u.Parts.Any(p => ReferenceEquals(p, m)));
                 if (unit.Gop == null)
                 {
@@ -3248,6 +3276,20 @@ namespace MES.Web.Services
             foreach (var mk in min.Value.marks)
                 foreach (var s in G.Steps.Where(s => !s.IsPrep && s.Code == mk.Code && s.SubGroup == mk.SubGroup))
                     s.IsLast = true; // đánh dấu mã đang quyết định Đã làm
+        }
+
+        /// <summary>[KCS-3K12-CHIA] Cặp 3K1 + 3K2 trong các mã KCS chính của PO (theo thứ tự KcsChiaCodes). null khi thiếu 1 mã
+        ///   hoặc 1 mã có hơn 1 dòng chính (khi đó giữ cách tính cũ: mỗi mã là mã thường).</summary>
+        static List<InCodeStep>? KcsChiaPair(List<InCodeStep> mains)
+        {
+            var res = new List<InCodeStep>();
+            foreach (var c in KcsChiaCodes)
+            {
+                var hit = mains.Where(s => s.Pg == "KCS" && string.Equals((s.Code ?? "").Trim(), c, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (hit.Count != 1) return null;
+                res.Add(hit[0]);
+            }
+            return res;
         }
 
         /// <summary>[TARO-3T-GOP 2026-11-06] Các bộ gộp Taro của PO: mã gộp + mã thành phần CÙNG NC (đều là dòng chính, không mã chuẩn bị) theo
@@ -3458,10 +3500,31 @@ namespace MES.Web.Services
                             : gnet - doneG - (s.Ok + s.Ng) - Math.Max(0, goneU - (gL.Ok + s.Ok));
                     }
                 }
+                // [KCS-3K12-CHIA] Cặp chia số lượng (3K1 + 3K2): mỗi chiếc làm 1 trong 2 mã → cặp dùng chung hàng vào.
+                //   Còn chờ (cả 2 mã như nhau) = vào − (OK+NG 3K1) − (OK+NG 3K2) − phần đã rời vượt (OK 3K1 + OK 3K2).
+                //   NG ở mã trong cặp là NG của chính cặp (không tính "đã rời" cho cặp). Cặp 1 mã / không cặp = công thức cũ.
+                List<LedgerStepLine>? chiaL = null;
+                if (s.ChiaUnit != null)
+                {
+                    chiaL = mains.Where(x => x.Pg == s.Pg && x.ChiaUnit == s.ChiaUnit).ToList();
+                    if (chiaL.Count > 1)
+                    {
+                        var goneC = (ngAll - chiaL.Sum(x => x.Ng)) + rr;
+                        var doneC = chiaL.Sum(x => x.Ok + x.Ng);
+                        perm = gnet - doneC - Math.Max(0, goneC - chiaL.Sum(x => x.Ok));
+                        s.ChiaKhac = doneC - (s.Ok + s.Ng);   // chỉ chữ
+                    }
+                    else chiaL = null;
+                }
                 var w    = Math.Min(perm, chuaLam);
                 s.Waiting = w;
                 s.In      = w + s.Ok + s.Ng;
-                if (perm < 0)
+                if (perm < 0 && chiaL != null)
+                {   // [KCS-3K12-CHIA] 1 câu cho cả cặp (ở mã đầu), không lặp 2 lần
+                    if (ReferenceEquals(chiaL[0], s))
+                        G.Warnings.Add($"{G.Label} {string.Join(" + ", chiaL.Select(x => x.Code))} (chia số lượng): OK + NG ({chiaL.Sum(x => x.Ok + x.Ng):0.##}) nhiều hơn số nhận vào{where} — WTS nhập vượt (L3, N5)");
+                }
+                else if (perm < 0)
                     G.Warnings.Add($"{G.Label} {s.SubGroup} {s.Code}: OK + NG ({s.Ok + s.Ng:0.##}) nhiều hơn số nhận vào mã{where} — WTS nhập vượt (L3, N5)");
             }
         }
@@ -3514,6 +3577,10 @@ namespace MES.Web.Services
             public LedgerExplain Explain { get; set; } = new();
             /// <summary>[WTS-3T-BAO] Câu giải thích thêm (mã gộp: chiếc đã làm mã lẻ thì ghi tiếp mã lẻ). "" = không có.</summary>
             public string Hint { get; set; } = "";
+            /// <summary>[KCS-3K12-CHIA] Khoá dùng chung trần: các mã cùng khoá (cặp 3K1 + 3K2) cộng chung số nhập của 1 lần lưu. Mã thường = Code.</summary>
+            public string   ShareKey { get; set; } = "";
+            /// <summary>[KCS-3K12-CHIA] Chữ tên khoá dùng chung (vd "3K1 + 3K2") — "" = mã thường.</summary>
+            public string   ShareText { get; set; } = "";
             /// <summary>Dòng ngắn để hiện trên form: "còn chờ làm 45 = 100 − 50 − 5".</summary>
             public string Text => Max == null ? "" : $"chưa làm {Max.Value:0.##} ({Explain.Arithmetic})";
         }
@@ -3601,11 +3668,22 @@ namespace MES.Web.Services
             //   "chưa nhận hàng (Nhận vào 0 …)" dù nhóm đã nhận (khách test 12/11 TH9, PO 0002416654). Chỉ đổi chữ: số trần (Waiting) giữ nguyên.
             //   Nguồn: KHÁCH 12/11 (sheet test giao nhận TH9); HÙNG 12/11 17:50.
             bool gop = line.IsGop && line.GopUnit != null && line.GopDone > 0;
-            ex.Terms.Add(new LedgerTerm { Label = gop ? "Nhận vào bộ" : "Nhận vào", Value = (line.In ?? 0) + (gop ? line.GopDone : 0), Sign = 1 });
+            // [KCS-3K12-CHIA] cặp chia số lượng (3K1 + 3K2): "Nhận vào" là của CẢ CẶP, trừ thêm chiếc đã ghi mã kia. Chỉ chữ: số trần (Waiting) giữ nguyên.
+            var chiaKia = pg == "KCS" && line.ChiaUnit != null
+                ? string.Join(" + ", G.Steps.Where(x => x.Pg == pg && x.ChiaUnit == line.ChiaUnit && !ReferenceEquals(x, line)).Select(x => x.Code)) : "";
+            bool chiaT = chiaKia != "";
+            var chiaTen = chiaT ? string.Join(" + ", G.Steps.Where(x => x.Pg == pg && x.ChiaUnit == line.ChiaUnit).Select(x => x.Code)) : "";   // rà độc lập L3: thứ tự cố định theo quy trình
+            if (chiaT)
+                ex.Note = $"Mã {line.Code} và {chiaKia} chia nhau số lượng: mỗi chiếc làm 1 trong 2 mã, {chiaTen} = hàng KCS nhận vào. "
+                        + $"Nhận vào cặp = hàng nhận vào sản xuất của KCS − chiếc đã rời nhóm (NG ở mã ngoài cặp, trả hàng lỗi) mà cặp chưa làm; mã {line.Code} trừ thêm chiếc đã ghi {chiaKia}. "
+                        + "NG ở mã trong cặp là NG của chính cặp. Không vượt Chưa làm của cả nhóm.";
+            ex.Terms.Add(new LedgerTerm { Label = gop ? "Nhận vào bộ" : chiaT ? $"Nhận vào cặp {chiaTen}" : "Nhận vào", Value = (line.In ?? 0) + (gop ? line.GopDone : 0) + (chiaT ? line.ChiaKhac : 0), Sign = 1 });
             ex.Terms.Add(new LedgerTerm { Label = "đã ghi WTS OK", Value = line.Ok, Sign = -1 });
             ex.Terms.Add(new LedgerTerm { Label = "đã ghi WTS NG", Value = line.Ng, Sign = -1 });
             if (gop) ex.Terms.Add(new LedgerTerm { Label = "chiếc đã làm mã lẻ trong bộ", Value = line.GopDone, Sign = -1 });
             if (gop) ex.Formula = "Nhận vào bộ − đã ghi WTS OK − đã ghi WTS NG − chiếc đã làm mã lẻ trong bộ";   // rà độc lập Gói 19 (Thấp 5): công thức khớp số hạng
+            if (chiaT) ex.Terms.Add(new LedgerTerm { Label = $"chiếc đã ghi {chiaKia} (OK + NG)", Value = line.ChiaKhac, Sign = -1 });   // [KCS-3K12-CHIA]
+            if (chiaT) ex.Formula = $"Nhận vào cặp − đã ghi WTS OK − đã ghi WTS NG − chiếc đã ghi {chiaKia}";
             if (line.OkSua != 0) ex.Terms.Add(new LedgerTerm { Label = "hàng sửa đạt tính là xong NC này (không WTS)", Value = line.OkSua, Sign = -1 });   // [SUA-OK-NC]
             var hint = "";
             if (gop)
@@ -3633,7 +3711,10 @@ namespace MES.Web.Services
                           + (miss.Any(x => x.NgKhac.Count > 0) ? " Chiếc đã NG không cần làm tiếp." : "")
                         : $"{line.GopDone:0.##} chiếc đã làm đủ các mã lẻ trong bộ.");
             }
-            return new WtsCapInfo { Max = line.Waiting ?? 0, Locked = (line.In ?? 0) + (gop ? line.GopDone : 0) <= 0, Code = main, Explain = ex, Hint = hint };
+            if (chiaT)   // [KCS-3K12-CHIA] câu báo dưới ô nhập
+                hint = $"Mã {line.Code} và {chiaKia} chia nhau số lượng (mỗi chiếc làm 1 trong 2 mã): đã ghi {chiaKia} {line.ChiaKhac:0.##} chiếc, {line.Code} còn ghi được {line.Waiting ?? 0:0.##}.";
+            return new WtsCapInfo { Max = line.Waiting ?? 0, Locked = (line.In ?? 0) + (gop ? line.GopDone : 0) + (chiaT ? line.ChiaKhac : 0) <= 0, Code = main, Explain = ex, Hint = hint,
+                                    ShareKey = chiaT ? pg + "|" + line.ChiaUnit : main, ShareText = chiaT ? chiaTen : "" };   // [KCS-3K12-CHIA] rà độc lập T1: 1 lần lưu cộng chung cặp
         }
 
         /// <summary>[GN-WTS-CAP][K5][K8] Các ô đang âm của 1 PO (key → giá trị, mô tả).</summary>

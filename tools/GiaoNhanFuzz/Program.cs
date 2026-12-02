@@ -42,7 +42,8 @@ if (args.Length > 0 && args[0] == "chuoi") { return await ChuoiScen.Run(); }   /
 if (args.Length > 0 && args[0] == "wts") { return await WtsScen.Run(); }   // [WTS-SVC] kịch bản lưu / sửa / xoá WTS bằng service thật, chữ báo y cũ
 if (args.Length > 0 && args[0] == "g26") { return await G26Scen.Run(); }
 if (args.Length > 0 && args[0] == "saoluu") { return await SaoLuuScen.Run(args); }   // [G32-SCEN 2026-11-22] Gói 32a: sao lưu trong phần mềm (luật dọn, trọn bộ, lỗi, lịch, cài đặt, băng đỏ)
-if (args.Length > 0 && args[0] == "w1n") { return await W1NScen.Run(); }   // [W1N-SCEN 2026-11-26] Gói WTS-1NGUON: có ích / vô ích chỉ từ cờ mã WTS tiêu chuẩn
+if (args.Length > 0 && args[0] == "w1n") { return await W1NScen.Run(); }
+if (args.Length > 0 && args[0] == "k3k") { return await SuaScen.RunK3K(); }   // [K3K-SCEN 2026-12-02] KCS 3K1 + 3K2 chia nhau số lượng ([KCS-3K12-CHIA]). Nguồn: KHÁCH 02/12 qua Hùng; HÙNG 02/12 15:16–15:41   // [W1N-SCEN 2026-11-26] Gói WTS-1NGUON: có ích / vô ích chỉ từ cờ mã WTS tiêu chuẩn
 if (args.Length > 0 && args[0] == "rpt") { return await RptScen.Run(); }   // [G29-SCEN 2026-11-21] Gói 29: báo cáo WTS theo kỳ + hiệu suất máy theo kỳ (đếm từng phút)
 if (args.Length > 0 && args[0] == "g28") { return await G28Scen.Run(); }   // [G28-SCEN 2026-11-20] Gói 28: sửa lỗi ngầm (Workflow báo Giao nhận, chữ Taro, đăng nhập, độ dài, đổi loại dừng, log, bản quyền)   // [G26-SCEN 2026-11-20] Gói 26: seed mẫu / bản quyền mất mạng / log ra file
 if (args.Length > 0 && args[0] == "len") { return await LenScen.Run(); }   // [LEN-SCEN 2026-11-16] độ dài chữ theo cột DB ở service (LenCheck) + UiSafe
@@ -222,15 +223,19 @@ for (int po = startPo; po < startPo + poCount; po++)
     db.KhPlanRouteSnapshotBavia.List.Add(new KhPlanRouteSnapshotBavia { SnapshotId = 1, KhPlanDetailId = 1, StepOrder = 2, NC = "B1" });
     db.KhPlanRouteSnapshotBavia.List.Add(new KhPlanRouteSnapshotBavia { SnapshotId = 2, KhPlanDetailId = 1, StepOrder = 3, NC = "1V" });
     db.KhPlanRouteSnapshotWashing.List.Add(new KhPlanRouteSnapshotWashing { SnapshotId = 1, KhPlanDetailId = 1, StepOrder = 4, NC = "R1" });
-    db.KhPlanRouteSnapshotInspection.List.Add(new KhPlanRouteSnapshotInspection { SnapshotId = 1, KhPlanDetailId = 1, StepOrder = 1, NC = "K1" });
-    db.KhPlanRouteSnapshotInspection.List.Add(new KhPlanRouteSnapshotInspection { SnapshotId = 2, KhPlanDetailId = 1, StepOrder = 2, NC = "K2" });
+    // [KCS-3K12-CHIA 2026-12-02] 1/3 số PO (po % 3 == 0, không rút số ngẫu nhiên — giữ chuỗi số như cũ): KCS = 1K (chuẩn bị) · 2K · 3K1 · 3K2 (cặp chia số lượng)
+    var k3k = po % 3 == 0;
+    var kcsCodes = k3k ? new[] { "1K", "2K", "3K1", "3K2" } : new[] { "K1", "K2" };
+    for (int ki = 0; ki < kcsCodes.Length; ki++)
+        db.KhPlanRouteSnapshotInspection.List.Add(new KhPlanRouteSnapshotInspection { SnapshotId = ki + 1, KhPlanDetailId = 1, StepOrder = ki + 1, NC = kcsCodes[ki] });
+    if (k3k) Inc("k3k.po");
     db.KhPlanRouteSnapshotPackaging.List.Add(new KhPlanRouteSnapshotPackaging { SnapshotId = 1, KhPlanDetailId = 1, StepOrder = 1, NC = "P1" });
     VuHelp.SeedCats(db);   // [VULOI] 5 loại lỗi đang dùng + 1 đã ngưng (Id 6)
     db.Fixup();
     codeOf = new Dictionary<string, (string pg, string[] codes)>
     {
         ["GC"] = ("GC", ncs), ["HTSP"] = ("", new[] { "TARO|T1", "BAVIA|B1", "WASHING|R1" }),
-        ["KCS"] = ("KCS", new[] { "K1", "K2" }), ["PKG"] = ("PKG", new[] { "P1" }),
+        ["KCS"] = ("KCS", kcsCodes.Where(c => !HandoverLedgerService.IsPrepCode(c)).ToArray()), ["PKG"] = ("PKG", new[] { "P1" }),   // [KCS-3K12-CHIA] (mã chuẩn bị không ghi số)
     };
     }
 
@@ -2506,6 +2511,45 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
             if (row.G("HTSP").DaLam != expDaLam) F("HTSP Đã làm ≠ đáp án độc lập (TARO-NC-MA / 3T gộp)", $"sổ {row.G("HTSP").DaLam} · tính tay {expDaLam}");
         }
     }
+    // [KCS-3K12-CHIA 2026-12-02] KCS Đã làm tính ĐỘC LẬP từ bảng (snapshot KCS + dòng WTS): đơn vị = mã chính không chuẩn bị (dự phòng gộp về mã cha);
+    //   3K1 + 3K2 cùng có (mỗi mã đúng 1 dòng chính) = 1 đơn vị, OK = OK 3K1 + OK 3K2; Đã làm = min các đơn vị + hàng đã sửa về nơi phát hiện (SUA-XL-GIU).
+    //   Workflow ON: OK + NG 3K1 + 3K2 ≤ hàng thật KCS đã nhận vào (Σ lần nhận vào KCS + chiếc KCS sửa đạt). Nguồn: KHÁCH 02/12 qua Hùng; HÙNG 02/12 15:16–15:41.
+    {
+        var kS = db.KhPlanRouteSnapshotInspection.List.Where(t => t.KhPlanDetailId == 1).ToList();
+        var kM = kS.Where(t => !t.IsBackup && !HandoverLedgerService.IsPrepCode(t.NC)).ToList();
+        if (kM.Count > 0)
+        {
+            static bool EqK(string? a, string? b) => string.Equals((a ?? "").Trim(), (b ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+            var wlK = db.WtsProductionLogs.List.Where(w => w.KhPlanDetailId == 1 && !w.IsVoided && w.ProcessGroup == "KCS").ToList();
+            (decimal ok, decimal ng) DoneK(KhPlanRouteSnapshotInspection m)
+            {
+                var cs = kS.Where(b => b.IsBackup && EqK(b.ParentNC, m.NC)).Select(b => (b.NC ?? "").Trim()).Append((m.NC ?? "").Trim()).ToList();
+                var rs = wlK.Where(w => cs.Contains((w.WtsCode ?? w.NC ?? "").Trim(), StringComparer.OrdinalIgnoreCase)).ToList();
+                return (rs.Sum(LedgerQtyText.LogOk), rs.Sum(LedgerQtyText.LogNg));
+            }
+            var pA = kM.Where(t => EqK(t.NC, "3K1")).ToList(); var pB = kM.Where(t => EqK(t.NC, "3K2")).ToList();
+            bool pair = pA.Count == 1 && pB.Count == 1;
+            var unitsK = kM.Where(t => !pair || (t != pA[0] && t != pB[0])).Select(t => DoneK(t).ok).ToList();
+            if (pair)
+            {
+                var a = DoneK(pA[0]); var b = DoneK(pB[0]);
+                unitsK.Add(a.ok + b.ok);
+                Inc("k3k.kiem");
+                if (row.ApplyWorkflow)
+                {
+                    var recvK = db.HandoverTransactions.List.Where(t => t.KhPlanDetailId == 1 && t.ToGroupCode == "KCS" && !t.IsVoided)
+                                  .SelectMany(t => t.Receives.Where(r => !r.IsVoided)).Sum(r => r.QtyOk + r.QtyNg)
+                                + db.HandoverRepairChecks.List.Where(c => !c.IsVoided && db.HandoverRepairResults.List.Any(r => r.HandoverRepairResultId == c.HandoverRepairResultId
+                                      && !r.IsVoided && r.KhPlanDetailId == 1 && r.GroupCode == "KCS")).Sum(c => c.QtyOk);
+                    checks++;
+                    if (a.ok + a.ng + b.ok + b.ng > recvK) F("KCS-3K12-CHIA cặp vượt hàng thật", $"3K1 {a.ok}+{a.ng} · 3K2 {b.ok}+{b.ng} > đã nhận vào KCS {recvK}");
+                }
+            }
+            checks++;
+            var expK = unitsK.Min() + FormHelp.ExpectXl(db, 1, "KCS").DaSua;
+            if (row.G("KCS").DaLam != expK) F("KCS Đã làm ≠ đáp án độc lập (KCS-3K12-CHIA)", $"sổ {row.G("KCS").DaLam} · tính tay {expK}" + (pair ? " (có cặp 3K1 + 3K2)" : ""));
+        }
+    }
     // GC: Σ chờ các NC = Chưa GC
     var gc = row.G("GC");
     var gcLines = gc.Steps.Where(s => !s.IsExcluded && s.Waiting.HasValue).ToList();
@@ -2603,7 +2647,9 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
                     checks++;
                     if (G.Code != "HTSP" && G.Steps.Any(s0 => !s0.IsPrep))
                     {
-                        var mn = G.Steps.Where(s0 => !s0.IsPrep && s0.LamHoNc == null).Select(s0 => s0.Ok).DefaultIfEmpty(0).Min();
+                        // [KCS-3K12-CHIA 2026-12-02] đổi đáp án theo khách 02/12: cặp 3K1 + 3K2 (ChiaUnit) = 1 đơn vị, OK = tổng 2 mã (trước: min từng mã)
+                        var mn = G.Steps.Where(s0 => !s0.IsPrep && s0.LamHoNc == null).GroupBy(s0 => s0.ChiaUnit ?? ("#" + s0.Pg + "|" + s0.Code))
+                                  .Select(gg => gg.Sum(s0 => s0.Ok)).DefaultIfEmpty(0).Min();
                         if (G.DaLam != mn + xd) F("[SUA-XL-GIU] Đã làm ≠ OK nhỏ nhất + hàng sửa đã làm", $"{G.Code}: sổ {G.DaLam} · {mn} + {xd}");
                     }
                 }

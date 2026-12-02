@@ -1168,12 +1168,15 @@ namespace MES.Web.Services
                 if (before == null || basis == null) continue;
 
                 // 2) Trần từng NC / mã CV
-                foreach (var g in subs.GroupBy(s => HandoverLedgerService.WtsCap(basis, pg, KeyOf(s)).Code, StringComparer.OrdinalIgnoreCase))   // [TARO-NC-MA] khoá (mã, NC)
+                // [KCS-3K12-CHIA 2026-12-02] gom theo khoá dùng chung trần (ShareKey): cặp KCS 3K1 + 3K2 nhập cùng 1 lần lưu cộng chung (trước: gom theo từng mã →
+                //   3K1 60 + 3K2 60 trên 100 qua bước này, chỉ bị bước 3 chặn với lời K5 sai lý do). Mã thường: ShareKey = Code như cũ.
+                //   Nguồn: CLAUDE rà độc lập gói KCS-3K12-CHIA 02/12 (T1); luật KHÁCH 02/12 qua Hùng (3K1 + 3K2 = hàng KCS nhận vào).
+                foreach (var g in subs.GroupBy(s => HandoverLedgerService.WtsCap(basis, pg, KeyOf(s)).ShareKey, StringComparer.OrdinalIgnoreCase))   // [TARO-NC-MA] khoá (mã, NC)
                 {
                     var cap = HandoverLedgerService.WtsCap(basis, pg, KeyOf(g.First()));
                     if (cap.Max == null) continue;   // mã chuẩn bị
                     var tot = g.Sum(s => s.QtyDone);
-                    var what = grp.IsGc ? $"NC {cap.Code}" : $"mã {cap.Code}";
+                    var what = grp.IsGc ? $"NC {cap.Code}" : cap.ShareText != "" ? $"mã {cap.ShareText} (chia số lượng)" : $"mã {cap.Code}";   // [KCS-3K12-CHIA]
                     if (cap.Locked || tot > cap.Max.Value)
                     {
                         var msg = cap.Locked
