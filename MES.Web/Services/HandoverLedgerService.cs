@@ -3209,7 +3209,7 @@ namespace MES.Web.Services
                     ChiaUnit = chia != null && chia.Any(x => ReferenceEquals(x, m)) ? KcsChiaKey : null,   // [KCS-3K12-CHIA]
                 };
                 if (line.ChiaUnit != null)   // [KCS-3K12-CHIA] chỉ chữ
-                    line.Note = (line.Note == null ? "" : line.Note + " · ") + $"chia số lượng với {chia!.First(x => !ReferenceEquals(x, m)).Code}: mỗi chiếc làm 1 trong 2 mã, {string.Join(" + ", chia.Select(x => x.Code))} = hàng KCS nhận vào";
+                    line.Note = (line.Note == null ? "" : line.Note + " · ") + $"chia số lượng với {chia!.First(x => !ReferenceEquals(x, m)).Code}: mỗi chiếc làm 1 trong 2 mã, {string.Join(" + ", chia!.Select(x => x.Code))} = hàng KCS nhận vào";
                 if (line.LamHoNc != null)
                     line.Note = (line.Note == null ? "" : line.Note + " · ") + $"Taro làm hộ {NcName(line.LamHoNc)} ({LamHoViTri(row, line.LamHoNc)}) — không tính vào Đã làm của HTSP";   // [G21-NOTE-TARO]
                 if (unit.Gop != null)
