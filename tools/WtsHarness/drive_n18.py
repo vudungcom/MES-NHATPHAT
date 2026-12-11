@@ -84,8 +84,9 @@ async def main():
         await m.locator("text=Từ Gia công").first.click(); await pg.wait_for_timeout(1000)
         t = await m.inner_text()
         pick = await m.locator("label", has_text="Nhận vào ô").count()
-        ok("không tính là lỗi mới" in t and "Hàng sửa trả về chưa đạt" in t and pick == 0 and "Giao · Hàng Sửa (sửa chưa đạt — phần mềm tự trả nơi làm lỗi)" in t,
-           "C2 dòng 'chiếc lỗi cũ quay về — không tính là lỗi mới'; nhãn phiếu 'Giao · Hàng Sửa (sửa chưa đạt …)'; Workflow ON không có ô chọn 'Nhận vào ô'", {"pick": pick, "t": t[:900]})
+        ok("không tính là lỗi mới" in t and "Hàng sửa trả về chưa đạt" in t and pick == 0 and "Sửa chưa đạt — trả nơi làm lỗi" in t,
+           "C2 dòng 'chiếc lỗi cũ quay về — không tính là lỗi mới'; nhãn phiếu theo tên nút 'Sửa chưa đạt — trả nơi làm lỗi'; Workflow ON không có ô chọn 'Nhận vào ô'", {"pick": pick, "t": t[:900]})
+        # [PH1112-THE-NHAN 2026-12-11] ĐÁP ÁN ĐỔI: thẻ chờ nhận ghi việc theo tên nút như Lịch sử (trước: "Giao · Hàng Sửa (sửa chưa đạt — phần mềm tự trả nơi làm lỗi)", nay ở chú thích rê chuột)
         ng = m.locator("input.border-danger").first
         await ng.fill("2"); await ng.dispatch_event("change"); await pg.wait_for_timeout(400)
         await m.locator("button.btn-success:has-text('Xác nhận')").first.click(); await pg.wait_for_timeout(2500)

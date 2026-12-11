@@ -870,6 +870,22 @@
                 <div class="small text-muted mb-2">@SuaGiveNote()</div>
             }
         }
+        @* [PH1112-CHUADAT-HIEN 2026-12-11] khách test 11/12 TH6 "tham khảo": phần Sửa chưa đạt cũng có dòng "trả đến" như phần Sửa đạt — CHỈ ĐỌC
+           (luật khách 11/11 + mockup TH6 / TH7 duyệt 23/11: chưa đạt tự về nơi làm lỗi; cho chọn nơi khác sẽ lại "tăng ảo" số lỗi — N18). Chỉ hiển thị, cùng hàm máy chủ (FailTo).
+           Nguồn: KHÁCH 11/12 (sheet cột I TH6); HÙNG 11/12 17:37 "cái nào làm được thì làm luôn". *@
+        if (FailTo != null && _fail > 0)
+        {
+            <div class="row g-2 mb-1">
+                <div class="col-6">
+                    <label class="form-label form-label-sm mb-1 text-danger">@(kho ? "Chưa đạt → trả đến" : "Sửa chưa đạt → trả đến")</label>
+                    <select class="form-select form-select-sm" disabled title="Phần mềm tự trả @FailToRole — không chọn nơi khác"><option selected>@HandoverLedgerService.GroupLabel(FailTo) (@FailToRole)</option></select>
+                </div>
+                <div class="col-6">
+                    <label class="form-label form-label-sm mb-1">vào ô</label>
+                    <div class="form-control form-control-sm bg-light">Hàng lỗi (cùng vụ)</div>
+                </div>
+            </div>
+        }
         if (RepMark && SuaToEff == null)   // [SUA-XL-GIU][SUA-OK-NC] khách 10/11: sửa xong không quay lại NC · [N23-SUA-GIAO] chưa giao: chữ đích như cũ
         {
             <div class="small p-2 rounded mb-2" style="background:#e0f2fe;color:#075985">@HandoverForm.RepairTargetText(Row, _group, RepTarget, RepDetect)</div>

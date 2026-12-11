@@ -60,14 +60,19 @@ async def main():
             # [N23-SUA-CHUADAT 25/11] chưa đạt ở ô Hàng sửa nay tự trả nơi gửi (drive_n23) — driver kiểu cũ chỉ ghi đạt 1
             await nums.nth(0).fill("1"); await nums.nth(0).dispatch_event("change")
             await nums.nth(1).fill("0"); await nums.nth(1).dispatch_event("change"); await pg.wait_for_timeout(600)
+            # [TH23-KHO-NHO 2026-12-11] ĐÁP ÁN ĐỔI 11/12 theo khách (mockup TH2 + PH1112_TH2): vụ Kho TỰ phát hiện (phôi khách), Gia công sửa giúp → sửa đạt
+            #   KHÔNG vào NC Gia công (trước K14: chọn NC "Như hàng mới (NC01)"), mà giữ Tồn hàng lỗi đã xử lý rồi "Sửa đạt → giao đến" Kho. Driver kiểu cũ
+            #   (chờ KCS) chọn "Chưa giao" — chứng từ cũ chưa có hàng đạt để giao (đạt còn chờ KCS).
             sel_nc = m.locator("select", has=pg.locator("option", has_text="mặc định")).first
-            nco = [ (await o.inner_text()).strip() for o in await sel_nc.locator("option").all() ] if await sel_nc.count() else []
-            ok(len(nco) == 1 and nco[0].startswith("Như hàng mới") and "mặc định" in nco[0], "K14 [K2] phôi Kho gửi sửa: NC làm tiếp chỉ 'Như hàng mới (NC01) — mặc định' (không cho NC02)", nco)
+            gsel = m.locator("select:has(option:text-is('Chưa giao — giữ ở Tồn hàng lỗi đã xử lý'))")
+            kho = await gsel.count() == 1 and "Kho (nơi báo lỗi)" in await gsel.inner_text()
+            ok(await sel_nc.count() == 0 and kho, "K14 [TH23-KHO-NHO] phôi Kho tự phát hiện, Gia công sửa giúp: không có ô NC làm tiếp; ô 'Sửa đạt → giao đến' có Kho (nơi báo lỗi)")
+            if await gsel.count(): await gsel.select_option(label="Chưa giao — giữ ở Tồn hàng lỗi đã xử lý"); await pg.wait_for_timeout(600)
             await m.locator(".mes-modal-footer button.btn-primary:has-text('Xác nhận')").click(); await pg.wait_for_timeout(2500)
             s1 = get("/harness/sua")
             rp = s1["reps"]
-            ok(len(rp) == 1 and rp[0]["sourceCell"] == "SUA" and rp[0]["qtyPass"] == 1 and rp[0]["qtyFail"] == 0 and rp[0]["toNC"] is None and rp[0]["ngCaseId"],
-               "K15 DB: 1 Kết quả sửa (Hàng sửa, đạt 1, như hàng mới, có vụ)", rp)
+            ok(len(rp) == 1 and rp[0]["sourceCell"] == "SUA" and rp[0]["qtyPass"] == 1 and rp[0]["qtyFail"] == 0 and rp[0]["toNC"] == "@XONG" and rp[0]["ngCaseId"],
+               "K15 DB: 1 Kết quả sửa (Hàng sửa, đạt 1, dấu @XONG — không vào NC [TH23-KHO-NHO], có vụ)", rp)
             g = s1["gc"]
             ok(g["suaGiu"] == 1 and g["loiGiu"] == 0 and g["choKcs"] == 1 and g["chuaLam"] == 8 and g["ton"] == s0["gc"]["ton"] and s1["balanced"] and s1["neg"] == 0,
                "K16 sổ GC: Hàng sửa 1, Hàng lỗi 0, Chờ KCS 1, Chưa GC 8, Tồn không đổi, cân, 0 ô âm", g)
@@ -108,8 +113,8 @@ async def main():
             ck = [c for c in s4["checks"] if not c["isVoided"]]
             g = s4["gc"]
             ok(len(ck) == 1 and ck[0]["qtyOk"] == 1 and ck[0]["qtyNg"] == 0, "K42 DB: 1 lần KCS xác nhận đạt 1", s4["checks"])
-            ok(g["choKcs"] == 0 and g["chuaLam"] == 9 and g["nc"]["NC01"] == s1["gc"]["nc"]["NC01"] + 1 and s4["balanced"] and s4["neg"] == 0,
-               "K43 sổ GC: Chờ KCS 0, Chưa GC 9, chờ NC01 +1 (như hàng mới), cân, 0 ô âm", g)
+            ok(g["choKcs"] == 0 and g["chuaLam"] == 8 and g["nc"]["NC01"] == s1["gc"]["nc"]["NC01"] and g["ton"] == s1["gc"]["ton"] and s4["balanced"] and s4["neg"] == 0,
+               "K43 sổ GC: Chờ KCS 0, Chưa GC 8 (chiếc đạt giữ chờ trả Kho — [TH23-KHO-NHO], trước: Chưa GC 9 / NC01 +1), Tồn không đổi, cân, 0 ô âm", g)
             tk2 = await modal(pk).inner_text()
             # [N17-KCS-BO 23/11] bản N17: mục chờ KCS chỉ hiện khi còn chứng từ cũ chờ → hết chờ thì mục ẩn (bản cũ: "…: 0")
             ok("Hàng sửa chờ KCS xác nhận: 0" in tk2 or "Hàng sửa chờ KCS xác nhận" not in tk2, "K44 mục chờ KCS về 0 / ẩn sau khi xác nhận", tk2[:300])

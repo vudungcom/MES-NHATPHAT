@@ -549,7 +549,10 @@ else
                                     <div style="flex:1">
                                         <div class="d-flex align-items-center gap-2 flex-wrap">
                                             <span class="badge bg-primary" style="font-size:10px">Từ @HandoverLedgerService.GroupLabel(p.FromGroupCode)</span>
-                                            <span class="badge @PurposeBadge(pp)" style="font-size:10px">@CellFlow(pp, sendCell, p.TraVe ? HandoverCell.LoiVe : p.BuVu ? HandoverCell.BuVu : p.ToCell)</span>
+                                            @* [PH1112-THE-NHAN 2026-12-11] thẻ chờ nhận ghi việc theo tên nút như Lịch sử ([D6-LS-VIEC]); chữ ô cũ ở chú thích khi rê chuột. Chỉ hiển thị.
+                                               Khách test 11/12 TH10 ý 2 (ảnh: KCS "Trả nơi làm lỗi" → thẻ Gia công ghi "gửi nhờ sửa"). Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37 "làm được thì làm luôn" *@
+                                            @{ var pRaw = p.TraVe ? HandoverCell.LoiVe : p.BuVu ? HandoverCell.BuVu : p.ToCell; var pCfl = CellFlow(pp, sendCell, pRaw); }
+                                            <span class="badge @PurposeBadge(pp)" style="font-size:10px" title="@pCfl">@(HandoverForm.LogViec(pp, sendCell, pRaw, p.IsAutoReturn) ?? pCfl)</span>
                                             @if (p.IsAutoReturn)
                                             {
                                                 @* [GN-RECV-NG] mục 38: phiếu trả tự lập khi bên kia đếm NG lúc nhận *@
@@ -1307,7 +1310,7 @@ else
                 <div class="d-flex gap-1 justify-content-center flex-wrap">
                     @if (g.NhanLamHo > 0 || g.GiaoLamHo > 0)
                     {
-                        <span class="badge bg-secondary gn-badge" title="Giao theo NC (máy loại trừ) — ngoài 8 ô Excel: nhận @g.HienNhanLamHo.ToString("0.##") · giao @g.HienGiaoLamHo.ToString("0.##") · tồn @g.LamHoGiu.ToString("0.##")">theo NC</span>
+                        <span class="badge bg-secondary gn-badge" title="Giao theo NC (máy loại trừ) — ngoài 8 ô Excel: nhận @g.HienNhanLamHo.ToString("0.##") · giao @g.HienGiaoLamHo.ToString("0.##") · tồn @g.LamHoGiu.ToString("0.##")">theo NC@(g.LamHoGiu != 0 ? " " + g.LamHoGiu.ToString("0.##") : "")</span>   @* [PH1112-THEONC-SO 2026-12-11] khách hỏi 11/12 (PO 0003854274: HTSP Tồn 20 mà cột Nhận chỉ Hàng sửa 5) — huy hiệu ghi kèm số hàng giao theo NC đang giữ (Tồn theo NC), chỉ hiển thị. Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37 *@
                     }
                     @if (g.PendingToIssue > 0)
                     {

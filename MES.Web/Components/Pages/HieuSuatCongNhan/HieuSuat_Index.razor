@@ -5523,8 +5523,10 @@ else
 
     private void ActTouched() { if (_act != null) { _act.Done = false; _act.Error = null; } }
     private void OnActCodeChanged(ChangeEventArgs e) { if (_act == null) return; _act.WtsCode = e.Value?.ToString() ?? ""; ActTouched(); }
-    private void OnActStartChanged(ChangeEventArgs e) { if (_act == null) return; _act.Start = e.Value?.ToString() ?? ""; SyncActNghi(); ActTouched(); }   // [ML17-XN] + đồng bộ ô làm thông nghỉ
-    private void OnActEndChanged(ChangeEventArgs e) { if (_act == null) return; _act.End = e.Value?.ToString() ?? ""; SyncActNghi(); ActTouched(); }
+    private void OnActStartChanged(ChangeEventArgs e) { if (_act == null) return; _act.Start = ActHm(e.Value?.ToString()); SyncActNghi(); ActTouched(); }   // [ML17-XN] + đồng bộ ô làm thông nghỉ
+    private void OnActEndChanged(ChangeEventArgs e) { if (_act == null) return; _act.End = ActHm(e.Value?.ToString()); SyncActNghi(); ActTouched(); }
+    /// <summary>[PH1112-ACT-GIO24 2026-12-11] ô giờ chữ 24h: chuẩn hoá như dòng WTS (TryParseHHmm — gõ "915" / "9:15" → "09:15"); gõ sai giữ nguyên để lời báo lúc lưu. Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37.</summary>
+    private static string ActHm(string? v) => TryParseHHmm(v, out var h, out var m) ? $"{h:00}:{m:00}" : (v ?? "").Trim();
     private void OnActNotesChanged(ChangeEventArgs e) { if (_act == null) return; _act.Notes = e.Value?.ToString(); ActTouched(); }
 
     // [ACT-PODUP 2026-11-01] Gợi ý PO = "số PO · Part" (1 số PO có thể nhiều dòng KH / nhiều Part). Trước: datalist chỉ có số PO,
@@ -5647,11 +5649,12 @@ else
                 </div>
                 <div class="col-auto">
                     <label class="form-label small mb-0">Bắt đầu</label>
-                    <input type="time" class="form-control form-control-sm" value="@_act.Start" @onchange="OnActStartChanged" />
+                    @* [PH1112-ACT-GIO24 2026-12-11] ô giờ 24h như dòng WTS (trước type="time" — trình duyệt hiện "11:22 AM"). Nguồn: KHÁCH 11/12 (sheet test giao nhận cột I — Việc không ra SP: "định dạng thời gian đồng bộ"); HÙNG 11/12 17:37 *@
+                    <input type="text" class="form-control form-control-sm text-center" style="width:80px" pattern="[0-9]{1,2}:[0-9]{2}" placeholder="HH:mm" maxlength="5" value="@_act.Start" @onchange="OnActStartChanged" />
                 </div>
                 <div class="col-auto">
                     <label class="form-label small mb-0">Kết thúc</label>
-                    <input type="time" class="form-control form-control-sm" value="@_act.End" @onchange="OnActEndChanged" />
+                    <input type="text" class="form-control form-control-sm text-center" style="width:80px" pattern="[0-9]{1,2}:[0-9]{2}" placeholder="HH:mm" maxlength="5" value="@_act.End" @onchange="OnActEndChanged" />   @* [PH1112-ACT-GIO24] *@
                 </div>
                 <div class="col">
                     <label class="form-label small mb-0">Ghi chú</label>

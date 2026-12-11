@@ -108,6 +108,9 @@ async def main():
 
         print("[T3] bảng Gia công — từng NC")
         await pg.goto(BASE + "/handover"); await pg.wait_for_timeout(5000)
+        # [PH1112-THEONC-SO 2026-12-11] khách hỏi 11/12: huy hiệu "theo NC" ghi kèm số hàng giao theo NC đang giữ (HTSP giữ 5)
+        bd = [(await x.inner_text()).strip() for x in await row(pg).locator("span.gn-badge", has_text="theo NC").all()]
+        ok("theo NC 5" in bd, "T30 huy hiệu HTSP 'theo NC 5' (Tồn theo NC); nhóm không giữ thì chỉ 'theo NC'", bd)
         st = []
         try:
             await expand(pg); st = await gc_steps(pg)

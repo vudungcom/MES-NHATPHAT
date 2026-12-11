@@ -103,8 +103,11 @@ async def main():
         print("[D5] Việc không ra SP 13:30–14:00 không chạm nghỉ → không ô; 11:50–12:10 không lưu được (trùng giờ WTS) — kiểm ô hiện + phút")
         await pg.click("button:has-text('Việc không ra sản phẩm')"); await pg.wait_for_timeout(600)
         form = pg.locator("#wts-act-form")
-        await form.locator("input[type=time]").nth(0).fill("11:50"); await form.locator("input[type=time]").nth(0).dispatch_event("change"); await pg.wait_for_timeout(300)
-        await form.locator("input[type=time]").nth(1).fill("12:10"); await form.locator("input[type=time]").nth(1).dispatch_event("change"); await pg.wait_for_timeout(400)
+        # [PH1112-ACT-GIO24 2026-12-11] ô giờ form Việc không ra SP đổi type="time" → ô chữ 24h (placeholder HH:mm)
+        await form.locator("input[placeholder='HH:mm']").nth(0).fill("11:50"); await form.locator("input[placeholder='HH:mm']").nth(0).dispatch_event("change"); await pg.wait_for_timeout(300)
+        await form.locator("input[placeholder='HH:mm']").nth(1).fill("1210"); await form.locator("input[placeholder='HH:mm']").nth(1).dispatch_event("change"); await pg.wait_for_timeout(400)
+        ok(await form.locator("input[placeholder='HH:mm']").nth(1).input_value() == "12:10" and await form.locator("input[type=time]").count() == 0,
+           "D5a [PH1112-ACT-GIO24] ô giờ chữ 24h (không còn ô giờ trình duyệt AM/PM), gõ '1210' tự thành '12:10' như dòng WTS")
         ok(await form.locator("label:has-text('Làm thông nghỉ') input").count() == 1, "form việc: ô Làm thông nghỉ hiện khi chạm trưa")
         await form.locator("label:has-text('Làm thông nghỉ') input").check(); await pg.wait_for_timeout(400)
         txt = await form.inner_text()

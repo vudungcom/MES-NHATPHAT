@@ -80,15 +80,22 @@ async def main():
             await click(m, pg, SIX[0])
             await num(m, pg, 0, 1); await num(m, pg, 1, 1)
             t = await m.inner_text()
+            # [TH23-KHO-NHO 2026-12-11] ĐÁP ÁN ĐỔI 11/12 theo khách (mockup TH2 + PH1112_TH2 "đúng"): vụ Kho TỰ phát hiện (phôi khách), Gia công sửa giúp →
+            #   sửa đạt có ô "Sửa đạt → giao đến" = Kho (nơi báo lỗi), ô Hàng lỗi đã xử lý (trước: không có ô giao đến, đạt nằm lại Chưa làm Gia công)
             ok("Sửa đạt" in t and "Sửa chưa đạt" in t and "Chưa đạt → phần mềm tự trả Kho (nơi gửi)" in t and "chưa đạt 1: phiếu Gia công → Kho ô Hàng lỗi (nơi gửi)" in t
-               and "giao đến" not in t, "A4 Chi tiết: Sửa đạt / Sửa chưa đạt, chữ tự trả Kho (nơi gửi — vụ phôi khách), Sẽ ghi có phiếu trả; không có ô giao đến (vụ do Kho phát hiện)", t[-700:])
+               and "Sửa đạt → giao đến" in t and "Kho (nơi báo lỗi)" in t, "A4 Chi tiết: Sửa đạt / Sửa chưa đạt, chữ tự trả Kho (nơi gửi — vụ phôi khách), Sẽ ghi có phiếu trả; ô 'Sửa đạt → giao đến' = Kho (nơi báo lỗi — TH2)", t[-700:])
+            # [PH1112-CHUADAT-HIEN 2026-12-11] khách test 11/12 TH6: phần Sửa chưa đạt có dòng "trả đến" CHỈ ĐỌC (ô chọn khoá) = nơi phần mềm tự trả
+            ro = m.locator("select[disabled]", has=pg.locator("option", has_text="Kho (nơi gửi)"))
+            ok(await ro.count() == 1 and "Sửa chưa đạt → trả đến" in t, "A4b dòng 'Sửa chưa đạt → trả đến: Kho (nơi gửi)' — ô chọn khoá (chỉ đọc)", t[-700:])
             sent = await confirm(m, pg)
             d1 = get("/harness/form")
             nk = [x for x in d1["reps"] if x not in d0["reps"]]; nt = [x for x in d1["txs"] if x not in d0["txs"]]
-            ok(sent and len(nk) == 1 and nk[0]["qtyPass"] == 1 and nk[0]["qtyFail"] == 1 and len(nt) == 1 and nt[0]["fromGroupCode"] == "GC" and nt[0]["toGroupCode"] == "KHO"
-               and nt[0]["fromCell"] == "LOI" and nt[0]["toCell"] == "LOIV" and nt[0]["qtyIssued"] == 1 and nt[0]["ngCaseId"] == nk[0]["ngCaseId"],
-               "A5 DB: Kết quả sửa đạt 1 / chưa đạt 1 + phiếu Gia công → Kho ô Hàng lỗi 1 (từ G-E [N18-TRAVE] ô chỉ định LOIV — đáp án đổi), cùng vụ — 1 lần lưu", {"kq": nk, "tx": nt})
-            ok(d1["groups"]["GC"]["suaGiu"] == 0 and d1["groups"]["GC"]["loiGiu"] == 0 and d1["groups"]["KHO"]["choNhan"] == 1, "A6 Gia công không còn giữ gì; Kho chờ nhận 1", d1["groups"])
+            xl = [x for x in nt if x["fromCell"] == "XL"]; lv = [x for x in nt if x["toCell"] == "LOIV"]
+            ok(sent and len(nk) == 1 and nk[0]["qtyPass"] == 1 and nk[0]["qtyFail"] == 1 and nk[0]["toNC"] == "@XONG" and len(nt) == 2 and len(xl) == 1 and len(lv) == 1
+               and all(x["fromGroupCode"] == "GC" and x["toGroupCode"] == "KHO" and x["qtyIssued"] == 1 and x["ngCaseId"] == nk[0]["ngCaseId"] for x in nt)
+               and xl[0]["toCell"] == "XL" and lv[0]["fromCell"] == "LOI",
+               "A5 DB: Kết quả sửa đạt 1 (@XONG) / chưa đạt 1 + phiếu đạt Gia công → Kho ô Hàng lỗi đã xử lý 1 [TH23-KHO-NHO] + phiếu chưa đạt → Kho ô Hàng lỗi 1 (LOIV [N18-TRAVE]), cùng vụ — 1 lần lưu", {"kq": nk, "tx": nt})
+            ok(d1["groups"]["GC"]["suaGiu"] == 0 and d1["groups"]["GC"]["loiGiu"] == 0 and d1["groups"]["KHO"]["choNhan"] == 2, "A6 Gia công không còn giữ gì; Kho chờ nhận 2 (1 đạt + 1 chưa đạt)", d1["groups"])
             sane(d1, "A7")
         else:
             ok(False, "A2 không có dòng 'Đang giữ ở ô Hàng sửa' bấm được", rows)
@@ -114,6 +121,15 @@ async def main():
         nt = [x for x in d2["txs"] if x not in d1["txs"]]
         ok(sent and len(nt) == 1 and nt[0]["purpose"] == "NG_RETURN" and nt[0]["fromNC"] == "NC01" and nt[0]["qtyIssued"] == 2, "B4 DB: 1 phiếu Hàng lỗi công đoạn trước Gia công → Kho 2 (NC01)", nt)
         sane(d2, "B5")
+
+        # [PH1112-THE-NHAN 2026-12-11] khách test 11/12 TH10 ý 2: thẻ chờ nhận ghi việc theo tên nút như Lịch sử (phiếu B4 "Trả nơi làm lỗi", phiếu A5 "Sửa chưa đạt — trả nơi làm lỗi")
+        await pg.goto(BASE + "/handover"); await pg.wait_for_timeout(4000)
+        await row(pg).locator("button:has-text('Nhận')").first.click(); await pg.wait_for_timeout(1500)
+        await modal(pg).locator("select").first.select_option(label="Kho"); await pg.wait_for_timeout(1500)
+        t = await modal(pg).inner_text()
+        ok("Trả nơi làm lỗi" in t and "Sửa chưa đạt — trả nơi làm lỗi" in t and "công đoạn trước" not in t and "gửi nhờ sửa" not in t,
+           "B6 thẻ chờ nhận Kho: 'Trả nơi làm lỗi' + 'Sửa chưa đạt — trả nơi làm lỗi' (không còn chữ ô cũ)", t[:900])
+        await close_modal(pg)
 
         print("[STEP C] Kho nhận → Kho Sửa / xác nhận đạt 2 → giao đến Gia công ô Hàng lỗi đã xử lý (TH4)")
         post("/harness/form-recv")
