@@ -409,6 +409,22 @@ namespace MES.Web.Services
         ///   Nguồn: KHÁCH 10/11 vòng 1 (hỏi lại 2.2 A "mọi trường hợp sửa không quay lại NC", hỏi tiếp 2.1 A "nhận ô Hàng lỗi đã xử lý = đã làm");
         ///   HÙNG 10/11 19:22 OK thiết kế Gói 15.</summary>
         public decimal XlGiu    { get; set; }
+        // [XL-TU-SUA-HIEN 2026-12-11] CHỈ ĐỂ HIỂN THỊ (bảng giao nhận + diễn giải ô) — không công thức nào (Tồn, Chưa làm, Còn giao, trần, K5, cân PO) đọc các số dưới.
+        //   Nguồn: KHÁCH 11/12 (PO 0003795450 "PM giao cả ô hàng sửa + ô hàng đã xử lý ở HTSP + ô nhận Hàng sửa đã xử lý … sinh SL ảo"); HÙNG 11/12 13:46 "sửa luôn".
+        //   Hàng chính nhóm này sửa đạt (Kết quả sửa) vào giữ ô Tồn hàng lỗi đã xử lý của mình (đích "GIU") rồi giao về nơi báo lỗi: sổ gốc đi qua 4 khoản
+        //   (Giao · Hàng sửa/Hàng lỗi lúc ghi kết quả + Nhận · Hàng lỗi đã xử lý + Giao · Hàng lỗi đã xử lý lúc phiếu) — bảng hiện cùng 1 chiếc 3 lần ("SL ảo").
+        //   Mockup khách duyệt (TH4, TH5, TH7, TH10): bên sửa chỉ có Nhận / Giao · Hàng sửa (hoặc Hàng lỗi), chiếc tính giao khi phiếu rời đi; chưa giao → Tồn "đã sửa chờ trả".
+        //   Hiện = gốc − phần mình sửa vào giữ ± phần đó đã giao (FIFO theo vụ). Hiện Nhận − Hiện Giao = Nhận − Giao (Tồn không đổi). Hàng NHẬN vào giữ (bên trung gian, TH10) giữ nguyên.
+        public decimal XlTuS  { get; set; }   // phần đạt Kết quả sửa ở ô Hàng sửa vào giữ ô Tồn hàng lỗi đã xử lý của mình
+        public decimal XlTuL  { get; set; }   // phần đạt Kết quả sửa ở ô Hàng lỗi (tự sửa) vào giữ ô đó
+        public decimal XlTuGS { get; set; }   // phần XlTuS đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)
+        public decimal XlTuGL { get; set; }   // phần XlTuL đã giao đi
+        public decimal HienNhanLoiXl => NhanLoiXl - XlTuS - XlTuL;
+        public decimal HienGiaoLoiXl => GiaoLoiXl - XlTuGS - XlTuGL;
+        public decimal HienGiaoSua   => GiaoSua - XlTuS + XlTuGS;
+        public decimal HienGiaoLoi   => GiaoLoi - XlTuL + XlTuGL;
+        public decimal HienNhanTong  => NhanTong - XlTuS - XlTuL;
+        public decimal HienGiaoTong  => GiaoTong - XlTuS - XlTuL;
         /// <summary>Tồn = ΣNhận − ΣGiao + Chờ nhận + Chờ KCS. [GN-RECV-NG] trước: ΣNhận − ΣGiao (hàng chờ nhận nằm ngoài, ở dòng Đang giao). [GC-SUA-TAI-CHO] + Chờ KCS.</summary>
         public decimal Ton      { get; set; }
 
@@ -1702,6 +1718,10 @@ namespace MES.Web.Services
                 doc.Qty = qty;
                 t.Docs.Add(doc);
             }
+            // [XL-TU-SUA-HIEN 2026-12-11] sự kiện ô Tồn hàng lỗi đã xử lý theo (nhóm, vụ) — chỉ để tách phần hiển thị (xem LedgerGroup.XlTuS)
+            //   Kind: "S"/"L" = nhóm tự sửa đạt vào giữ (Kết quả sửa ở ô Hàng sửa / Hàng lỗi) · "R" = nhận hàng đã sửa vào giữ · "G" = phiếu giao từ ô này
+            var xlEv = new List<(string G, long Case, DateTime At, int Ord, decimal Qty, string Kind, LedgerDoc Doc)>();
+            static DateTime XlAt(DateTime? d) => d ?? DateTime.MinValue;
 
             // ── Phôi Kho ────────────────────────────────────────────────
             foreach (var p in inp.Phoi)
@@ -2011,6 +2031,7 @@ namespace MES.Web.Services
                         break;
                     case HandoverCell.Xl:   // [SUA-XL-GIU] hàng đã sửa (KCS xác nhận) rời ô Tồn hàng lỗi đã xử lý, đang chuyển (cùng vụ)
                         Add(t.From, "gx", "Giao Hàng lỗi đã xử lý (hàng đã sửa, trả tiếp nơi phát hiện)", giao, txDoc);
+                        xlEv.Add((t.From, t.NgCaseId ?? 0, XlAt(t.At), 1, giao, "G", txDoc));   // [XL-TU-SUA-HIEN] chỉ hiển thị
                         CHold(csT!, t.From, HandoverCell.Xl, -giao, t.At); csT!.Transit += giao;
                         CHop(csT, "GIAO", t.From, t.To, HandoverCell.Xl, giao, txDocName, t.Id, t.At);
                         break;
@@ -2082,7 +2103,11 @@ namespace MES.Web.Services
                             Add(t.To, "nlv", "Nhận Hàng sửa trả về chưa đạt", r.Ok + r.Ng, rDoc);
                         else
                         AddRecvCell(t.To, cell, r.Ok + r.Ng, rDoc);
-                        if (xd == "GIU") Add(t.To, "nxGiu", "Nhận hàng đã sửa vào Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện)", r.Ok, new LedgerDoc { Kind = rDoc.Kind, RefId = rDoc.RefId, At = rDoc.At, Text = rDoc.Text });
+                        if (xd == "GIU")
+                        {
+                            Add(t.To, "nxGiu", "Nhận hàng đã sửa vào Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện)", r.Ok, new LedgerDoc { Kind = rDoc.Kind, RefId = rDoc.RefId, At = rDoc.At, Text = rDoc.Text });
+                            xlEv.Add((t.To, t.NgCaseId ?? 0, XlAt(r.At), 0, r.Ok, "R", rDoc));   // [XL-TU-SUA-HIEN 2026-12-11] chỉ hiển thị (thêm khối { } — nhánh else if dưới giữ nguyên)
+                        }
                         else if (t.To == "GC" && xd != "GIU" && carry && fromCell == HandoverCell.Xl && cell == HandoverCell.Xl
                                  && t.NgCaseId is long gid && inp.CaseInfo.TryGetValue(gid, out var gci) && GcXlBack(gci, gcChain, row.CodeMain) is { Kind: not "" } gb)
                         {   // [SUA-HO-TRA-NGUOC 2026-11-11] nơi phát hiện là Gia công, hàng nhóm khác sửa hộ trả NGƯỢC về: cùng đích như Gia công tự sửa (HandoverForm.RepairTarget):
@@ -2341,6 +2366,11 @@ namespace MES.Web.Services
                         if (rdest == "GIU")
                         {   // [SUA-XL-GIU] nhóm sửa đứng trước nơi phát hiện: giữ ô Tồn hàng lỗi đã xử lý (vụ chưa xong), chờ trả tiếp
                             Add(g, "nxGiu", "Hàng đã sửa đạt vào Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện)", c.Ok, XD());   // [N17-KCS-BO] chữ: bỏ "(KCS xác nhận)" — chứng từ mới không qua KCS
+                            {   // [XL-TU-SUA-HIEN 2026-12-11] chỉ hiển thị: phần mình sửa đạt vào giữ — bảng không hiện ở Nhận · Hàng lỗi đã xử lý của mình
+                                var tuS = rp.Cell == HandoverCell.Sua;
+                                Add(g, tuS ? "xlTuS" : "xlTuL", tuS ? "Hàng mình sửa đạt (ô Hàng sửa) vào giữ ô Tồn hàng lỗi đã xử lý" : "Hàng mình sửa đạt (ô Hàng lỗi) vào giữ ô Tồn hàng lỗi đã xử lý", c.Ok, XD());
+                                xlEv.Add((g, rp.NgCaseId ?? 0, XlAt(c.At), 0, c.Ok, tuS ? "S" : "L", XD()));
+                            }
                             CHold(csR, g, HandoverCell.Xl, c.Ok, c.At);
                         }
                         else
@@ -2368,6 +2398,28 @@ namespace MES.Web.Services
                     else CHop(csR, "XN", g, "KCS", HandoverCell.Xl, c.Ok + c.Ng, $"KCS xác nhận #{c.Id}", c.Id, c.At);
                 }
                 Add(g, "ckcs", "Chờ KCS xác nhận hàng sửa", rp.Waiting, RD());
+            }
+
+            // ── [XL-TU-SUA-HIEN 2026-12-11] Phiếu giao từ ô Tồn hàng lỗi đã xử lý: phần nào là hàng chính nhóm đó sửa đạt (FIFO theo vụ, cùng giờ: vào giữ trước, giao sau).
+            //   Chỉ để hiển thị — không đổi khoản gốc nào ("gx", "nxGiu", "gs", "glTu"…). Giao vượt phần đang giữ (K1) → phần dư coi như hàng nhận vào (như cũ).
+            foreach (var grpEv in xlEv.Select((x, i) => (x, i)).GroupBy(p => (p.x.G, p.x.Case)))
+            {
+                var held = new List<(decimal Left, string Kind)>();
+                foreach (var ev in grpEv.OrderBy(p => p.x.At).ThenBy(p => p.x.Ord).ThenBy(p => p.i).Select(p => p.x))
+                {
+                    if (ev.Kind != "G") { if (ev.Qty > 0) held.Add((ev.Qty, ev.Kind)); continue; }
+                    var need = ev.Qty;
+                    for (int hi = 0; hi < held.Count && need > 0; hi++)
+                    {
+                        var tk = Math.Min(held[hi].Left, need);
+                        if (tk <= 0) continue;
+                        held[hi] = (held[hi].Left - tk, held[hi].Kind);
+                        need -= tk;
+                        if (held[hi].Kind is "S" or "L")
+                            Add(ev.G, held[hi].Kind == "S" ? "xlTuGS" : "xlTuGL", "Hàng mình sửa đạt — đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", tk,
+                                new LedgerDoc { Kind = ev.Doc.Kind, RefId = ev.Doc.RefId, At = ev.Doc.At, Text = ev.Doc.Text });
+                    }
+                }
             }
 
             // Đã làm (OK) theo luật từng nhóm
@@ -2409,6 +2461,7 @@ namespace MES.Web.Services
                 G.GiaoSua   = V("gs");
                 G.GiaoLoiXl = V("gx"); // [GN-LEDGER] trước 10/11 luôn 0 · [SUA-XL-GIU] hàng đã sửa giao tiếp từ ô Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện)
                 G.XlGiu     = V("nxGiu") - V("gx");   // [SUA-XL-GIU] Tồn hàng lỗi đã xử lý (hàng đã sửa, giữ vụ)
+                G.XlTuS = V("xlTuS"); G.XlTuL = V("xlTuL"); G.XlTuGS = V("xlTuGS"); G.XlTuGL = V("xlTuGL");   // [XL-TU-SUA-HIEN] chỉ hiển thị (Hien*)
                 G.GiaoLamHo = V("ghSend") + V("ghRet");
                 G.ChoNhan   = V("cn");                              // [GN-RECV-NG] mục 37
                 G.ChoKcs    = V("ckcs");                            // [GC-SUA-TAI-CHO] hàng sửa đạt chờ KCS xác nhận
@@ -2447,6 +2500,23 @@ namespace MES.Web.Services
                 ListExplain("GiaoLamHo", "Giao · Giao theo NC",     ("ghSend", "Giao theo NC (máy loại trừ)"), ("ghRet", "Trả về Gia công theo NC"));
                 // [SUA-XL-GIU 2026-11-10] trước: cột luôn trống (hàng đã xử lý chỉ NHẬN). Nay = hàng đã sửa giao tiếp về nơi phát hiện (khách 10/11 2.1 A / 2.2 A).
                 ListExplain("GiaoLoiXl", "Giao · Hàng lỗi đã xử lý", ("gx", "Hàng đã sửa đạt giao tiếp về nơi phát hiện"));   // [N17-KCS-BO] chữ
+                // [XL-TU-SUA-HIEN 2026-12-11] diễn giải 4 ô theo số HIỂN THỊ (G.Hien*): hàng mình sửa đạt không hiện qua ô Hàng lỗi đã xử lý của mình
+                void HienAdj(string key, params (string k, string label, int sign)[] adj)
+                {
+                    if (!G.Explains.TryGetValue(key, out var he) || adj.All(z => V(z.k) == 0)) return;
+                    foreach (var ad in adj.Where(z => V(z.k) != 0))
+                    {
+                        var src = acc.TryGetValue((code, ad.k), out var st0) ? st0 : null;   // [XL-TU-SUA-HIEN rà độc lập] chữ dòng = nhãn truyền vào (Tm() lấy nhãn khoản gốc — lệch với công thức)
+                        he.Terms.Add(new LedgerTerm { Label = ad.label, Value = V(ad.k), Sign = ad.sign, Docs = src?.Docs ?? new List<LedgerDoc>() });
+                        he.Formula += (ad.sign < 0 ? " − " : " + ") + ad.label;
+                    }
+                    he.Result = he.Terms.Sum(x => x.Sign * x.Value);
+                    he.Note = (he.Note == null ? "" : he.Note + " ") + "Hàng chính bộ phận này sửa đạt, giao về nơi báo lỗi: tính 1 lần ở Giao · Hàng sửa / Hàng lỗi khi phiếu rời đi (mockup TH4, TH5, TH7) — không hiện qua ô Hàng lỗi đã xử lý của mình.";
+                }
+                HienAdj("NhanLoiXl", ("xlTuS", "Hàng mình sửa đạt (ô Hàng sửa) — không tính nhận lại", -1), ("xlTuL", "Hàng mình sửa đạt (ô Hàng lỗi) — không tính nhận lại", -1));
+                HienAdj("GiaoSua",   ("xlTuS", "Phần sửa đạt vào giữ — không tính giao lúc ghi Kết quả sửa", -1), ("xlTuGS", "Phần sửa đạt đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", 1));
+                HienAdj("GiaoLoi",   ("xlTuL", "Phần sửa đạt vào giữ — không tính giao lúc ghi Kết quả sửa", -1), ("xlTuGL", "Phần sửa đạt đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", 1));
+                HienAdj("GiaoLoiXl", ("xlTuGS", "Hàng mình sửa đạt (đã tính ở Giao · Hàng sửa)", -1), ("xlTuGL", "Hàng mình sửa đạt (đã tính ở Giao · Hàng lỗi)", -1));
                 {
                     var xe = new LedgerExplain { Title = $"{G.Label} · Tồn hàng lỗi đã xử lý", Formula = "Hàng đã sửa nhận vào giữ − Giao Hàng lỗi đã xử lý", Rule = "SUA-XL-GIU", Result = G.XlGiu,
                         Note = "Hàng đã sửa xong, đạt, nhóm này đã làm xong chiếc đó trước lúc phát hiện lỗi: không ghi WTS số lượng, chờ giao tiếp về nơi phát hiện lỗi (giữ vụ). Giờ làm lại ghi \"Việc không làm ra SP\"." };   // [N17-KCS-BO] chữ: bỏ "KCS đã xác nhận đạt"
@@ -2467,18 +2537,18 @@ namespace MES.Web.Services
                         if (v != 0 || k == "NhanMoi")
                             en.Terms.Add(new LedgerTerm { Label = x.Title.Replace(G.Label + " · ", ""), Value = v, Sign = 1, Docs = x.Terms.SelectMany(t => t.Docs).ToList() });
                     }
-                    en.Result = G.NhanTong;
+                    en.Result = G.HienNhanTong;   // [XL-TU-SUA-HIEN] số hiển thị (trước: NhanTong — hiệu Nhận − Giao không đổi)
                     G.Explains["NhanTong"] = en;
                     var eg = new LedgerExplain { Title = $"{G.Label} · Tổng Giao", Formula = "Hàng mới + Hàng lỗi + Hàng Sửa + Hàng lỗi đã xử lý + Giao theo NC",
                         Note = "Tính cả phiếu đã lập mà bên nhận chưa nhận (L4)." };
-                    foreach (var k in new[] { "GiaoMoi", "GiaoLoi", "GiaoSua", "GiaoLamHo" })
+                    foreach (var k in new[] { "GiaoMoi", "GiaoLoi", "GiaoSua", "GiaoLoiXl", "GiaoLamHo" })   // [XL-TU-SUA-HIEN] + Hàng lỗi đã xử lý (trước thiếu: tổng các dòng ≠ Kết quả khi có phiếu từ ô này)
                     {
                         var x = G.Explains[k];
                         var v = x.Terms.Sum(t => t.Sign * t.Value);
                         if (v != 0 || k == "GiaoMoi")
                             eg.Terms.Add(new LedgerTerm { Label = x.Title.Replace(G.Label + " · ", ""), Value = v, Sign = 1, Docs = x.Terms.SelectMany(t => t.Docs).ToList() });
                     }
-                    eg.Result = G.GiaoTong;
+                    eg.Result = G.HienGiaoTong;   // [XL-TU-SUA-HIEN] số hiển thị
                     G.Explains["GiaoTong"] = eg;
                 }
 
@@ -2492,8 +2562,8 @@ namespace MES.Web.Services
                              + "Phần Chờ nhận chưa được nhập WTS: phải đếm và bấm Nhận trước (không nằm trong Chưa làm).",
                         Result = G.Ton
                     };
-                    e.Terms.Add(new LedgerTerm { Label = "Tổng Nhận", Value = G.NhanTong, Sign = 1, Docs = AllDocs(acc, code, "nm", "nl", "ns", "nx", "nbu", "nhSend", "nhRet", "nlv", "nlTv") });   // [N18-TRAVE] + hàng sửa trả về chưa đạt / phần tự trả   // [KHACH-GUI-LAI] + phiếu bù (rà độc lập Gói 14 L2)
-                    e.Terms.Add(new LedgerTerm { Label = "Tổng Giao", Value = G.GiaoTong, Sign = -1, Docs = AllDocs(acc, code, "gm", "glTra", "glGui", "glTu", "glChuyen", "glSuaNg", "glLamHo", "glHuy", "glKhach", "gs", "ghSend", "ghRet", "glLhKho") });   // [KTT-PHOILOI] + trả phôi lỗi Kho
+                    e.Terms.Add(new LedgerTerm { Label = "Tổng Nhận", Value = G.HienNhanTong /* [XL-TU-SUA-HIEN] */, Sign = 1, Docs = AllDocs(acc, code, "nm", "nl", "ns", "nx", "nbu", "nhSend", "nhRet", "nlv", "nlTv") });   // [N18-TRAVE] + hàng sửa trả về chưa đạt / phần tự trả   // [KHACH-GUI-LAI] + phiếu bù (rà độc lập Gói 14 L2)
+                    e.Terms.Add(new LedgerTerm { Label = "Tổng Giao", Value = G.HienGiaoTong /* [XL-TU-SUA-HIEN] */, Sign = -1, Docs = AllDocs(acc, code, "gm", "glTra", "glGui", "glTu", "glChuyen", "glSuaNg", "glLamHo", "glHuy", "glKhach", "gs", "ghSend", "ghRet", "glLhKho") });   // [KTT-PHOILOI] + trả phôi lỗi Kho
                     if (G.ChoNhan != 0)
                         e.Terms.Add(new LedgerTerm { Label = "Chờ nhận (đã giao tới, chưa bấm Nhận)", Value = G.ChoNhan, Sign = 1, Docs = AllDocs(acc, code, "cn") });
                     if (G.ChoKcs != 0)   // [GC-SUA-TAI-CHO]

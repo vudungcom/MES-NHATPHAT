@@ -1228,14 +1228,14 @@ else
         new("NhanMoi",   "Hàng Mới",          "Nhận", "Phiếu Hàng mới đã nhận (Kho: phôi nhận thực tế)", "", g => g.NhanMoi, ""),
         new("NhanLoi",   "Hàng lỗi",          "Nhận", "Hàng lỗi công đoạn trước bị trả về (lỗi do mình / phôi lỗi về Kho)", "", g => g.NhanLoi, ""),
         new("NhanSua",   "Hàng Sửa",          "Nhận", "Hàng nhóm khác gửi nhờ sửa — không tính vào số sản xuất", "", g => g.NhanSua, ""),
-        new("NhanLoiXl", "Hàng lỗi đã xử lý", "Nhận", "Hàng sửa xong trả về nơi phát hiện — SP đã OK, nhập WTS tiếp được", "", g => g.NhanLoiXl, ""),
+        new("NhanLoiXl", "Hàng lỗi đã xử lý", "Nhận", "Hàng sửa xong trả về nơi phát hiện — SP đã OK, nhập WTS tiếp được", "", g => g.HienNhanLoiXl, ""),   // [XL-TU-SUA-HIEN 2026-12-11] số hiển thị (hàng mình sửa đạt không hiện lại ở đây)
         // [N18-TRAVE 2026-11-25] Cách Y (khách 23/11 mockup TH6, TH7): chiếc lỗi cũ quay về nơi làm lỗi sau khi bên sửa ghi "Sửa chưa đạt" — đếm ở cột riêng,
         //   không vào Nhận · Hàng lỗi (không tính thêm 1 lỗi); hàng nằm ở Tồn hàng lỗi, tính vào Tồn. Cột luôn hiện (cột ẩn / hiện theo PO làm lệch tiêu đề bảng).
         new("NhanLoiVe", "Hàng sửa trả về chưa đạt", "Nhận", "Chiếc lỗi cũ quay về sau khi bên sửa ghi Sửa chưa đạt (phần mềm tự trả nơi làm lỗi) — nằm ở Tồn hàng lỗi, không tính là lỗi mới", "", g => g.NhanLoiVe, ""),
         new("GiaoMoi",   "Hàng Mới",          "Giao", "Phiếu Hàng mới đã lập (tính cả phiếu chờ nhận)", "", g => g.GiaoMoi, ""),
-        new("GiaoLoi",   "Hàng lỗi",          "Giao", "Phân loại Hàng lỗi: trả nơi gây lỗi (có tích) · gửi nhờ sửa · tự sửa trả · huỷ · trả khách", "", g => g.GiaoLoi, ""), // [GN-PLH] mục 36
-        new("GiaoSua",   "Hàng Sửa",          "Giao", "Sửa hộ xong, trả về nơi phát hiện", "", g => g.GiaoSua, ""),
-        new("GiaoLoiXl", "Hàng lỗi đã xử lý", "Giao", "Hàng đã sửa đạt giao tiếp về nơi phát hiện lỗi — không ghi WTS số lượng", "", g => g.GiaoLoiXl, ""),   // [SUA-XL-GIU 2026-11-10] trước: cột luôn trống
+        new("GiaoLoi",   "Hàng lỗi",          "Giao", "Phân loại Hàng lỗi: trả nơi gây lỗi (có tích) · gửi nhờ sửa · tự sửa trả · huỷ · trả khách", "", g => g.HienGiaoLoi, ""), // [GN-PLH] mục 36 · [XL-TU-SUA-HIEN] số hiển thị
+        new("GiaoSua",   "Hàng Sửa",          "Giao", "Sửa hộ xong, trả về nơi phát hiện", "", g => g.HienGiaoSua, ""),   // [XL-TU-SUA-HIEN] số hiển thị: phần đạt tính giao khi phiếu rời đi
+        new("GiaoLoiXl", "Hàng lỗi đã xử lý", "Giao", "Hàng đã sửa đạt giao tiếp về nơi phát hiện lỗi — không ghi WTS số lượng", "", g => g.HienGiaoLoiXl, ""),   // [XL-TU-SUA-HIEN] số hiển thị   // [SUA-XL-GIU 2026-11-10] trước: cột luôn trống
         new("ChuaLam",   "Chưa làm", "", "Trần nhập WTS (L3)", "Nhận mới + Nhận lỗi đã XL − Đã làm − NG (WTS) − Giao lỗi có tích", g => g.ChuaLam, "gn-calc"),
         new("DaLam",     "Đã làm",   "", "WTS OK (GC: NC cuối; HTSP: mã CV nhỏ nhất)", "WTS OK", g => g.DaLam, ""),
         new("Ton",       "Tồn",      "", "Hàng thuộc nhóm, gồm cả hàng đã giao tới mà nhóm chưa bấm Nhận (chờ nhận), hàng sửa trả về chưa đạt, hàng đã sửa chờ trả nơi phát hiện (và hàng sửa chờ KCS xác nhận của Kết quả sửa ghi trước bản cập nhật N17)", "Σ Nhận − Σ Giao + Chờ nhận + Chờ KCS (chứng từ trước bản N17)", g => g.Ton, "gn-ton"),   // [N17-KCS-BO] chữ   // [SUA-XL-GIU] chữ // [GN-RECV-NG] mục 37; [GC-SUA-TAI-CHO] + Chờ KCS

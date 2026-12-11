@@ -373,7 +373,7 @@ namespace MES.Web.Services
                         var okA = r.Checks.Where(c => c.Auto).Sum(c => c.Ok);
                         var e = New("KQ_SUA", r.Group, null, r.Pass + r.Fail, $"Kết quả sửa #{r.Id}", r.Id,
                             $"{GL(r.Group)} sửa {r.Pass + r.Fail:0.##} (ô {HandoverCell.Label(r.Cell)}): đạt {r.Pass:0.##}"
-                            + (r.Checks.Any(c => c.Auto) ? " (không cần KCS xác nhận)" : " chờ KCS xác nhận")
+                            + (r.Pass == 0 ? "" : r.Checks.Any(c => c.Auto) ? " (không cần KCS xác nhận)" : " chờ KCS xác nhận")   // [XL-TU-SUA-HIEN 2026-12-11] chữ: đạt 0 không ghi "chờ KCS xác nhận" (khách 11/12 PO 0003795450 B11)
                             + (r.Fail != 0 && st.TraVeTxIds.Count == 0 ? $", không đạt {r.Fail:0.##} → ô Hàng lỗi" : ""));   // [N18-TRAVE rà độc lập L4a] có phiếu tự trả: chữ ở dòng GIAO_LOI ngay dưới
                         e.Who = r.Who; e.Code = r.ToNC;
                         if (okA != 0)

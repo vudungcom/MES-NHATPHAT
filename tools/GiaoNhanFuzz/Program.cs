@@ -26,6 +26,7 @@ if (args.Length > 0 && args[0] == "a2") { return await A2Scen.Run(); }   // [A2-
 if (args.Length > 0 && args[0] == "bench") { await Bench.Run(); return 0; }
 if (args.Length > 0 && args[0] == "sua") { return await SuaScen.Run(); }   // [GC-SUA-TAI-CHO] Kết quả sửa + KCS xác nhận
 if (args.Length > 0 && args[0] == "n23") { return await SuaScen.RunN23(); }
+if (args.Length > 0 && args[0] == "xltu") { return await SuaScen.RunXlTu(); }   // [XLTU-SCEN 2026-12-11] hàng mình sửa đạt giao về nơi báo lỗi: bảng không hiện qua ô Hàng lỗi đã xử lý của mình ([XL-TU-SUA-HIEN]). Nguồn: KHÁCH 11/12; HÙNG 11/12 13:46
 if (args.Length > 0 && args[0] == "n19") { return await SuaScen.RunN19(); }   // [N19-SCEN 2026-11-26] phôi khách gửi bù theo mã vụ Cách A (G-F)
 if (args.Length > 0 && args[0] == "n22") { return await SuaScen.RunN22(); }   // [N22-SCEN 2026-11-25] Sửa phiếu / Sửa lần nhận / Đổi loại lỗi (G-B)
 if (args.Length > 0 && args[0] == "n21") { return await SuaScen.RunN21(); }   // [N21-SCEN 2026-11-25] WTS NG không tự sinh vụ, NG ở WTS chưa báo lỗi, báo lỗi riêng (G-D)
@@ -2220,6 +2221,7 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
     void F(string tag, string msg) => fails.Add($"[{tag}] PO{po} op{op} sau «{desc}»: {msg}");
     checks++;
     if (!row.Balanced) F("Lệch cân PO", $"Phôi {row.Phoi} + bù {row.Bu} ≠ {row.BalanceExplain.Result}");
+    checks++; foreach (var x in HienCheck.Bad(row)) F("XL-TU-SUA-HIEN số hiển thị", x);   // [XL-TU-SUA-HIEN 2026-12-11] Hiện Nhận − Hiện Giao = Nhận − Giao, ô hiện không âm, diễn giải = bảng
     {   // [N18-TRAVE 2026-11-25] đáp án độc lập đọc thẳng bảng (Cách Y): phiếu ô chỉ định LOIV chỉ là "Gửi sửa" từ ô Hàng lỗi, mang vụ; cột Hàng sửa trả về chưa đạt
         //   của mỗi nhóm = Σ lần nhận (còn hiệu lực, vào ô Hàng lỗi) của phiếu LOIV tới nhóm đó; bên sửa Nhận · Hàng lỗi không âm; Tồn hàng lỗi = Σ vụ giữ ô Hàng lỗi.
         var txTv = db.HandoverTransactions.List.Where(t => t.KhPlanDetailId == 1 && !t.IsVoided && t.ToCell == HandoverCell.LoiVe).ToList();

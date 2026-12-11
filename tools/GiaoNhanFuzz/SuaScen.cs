@@ -106,6 +106,8 @@ public static partial class SuaScen   // [N17-KCS-BO 2026-11-23] partial: + SuaS
         if (steps.Count > 0 && Sig(steps.Last().Row) != Sig(row)) bad.Add("dòng B cuối ≠ sổ");
         var w = HandoverLedgerService.WhereIs(row);
         if (!w.Balanced) bad.Add($"Đang ở đâu {w.Total} ≠ phôi {w.Phoi}");
+        bad.AddRange(HienCheck.Bad(row));   // [XL-TU-SUA-HIEN 2026-12-11] số hiển thị bảng giao nhận (Tồn không đổi, diễn giải = bảng)
+        foreach (var st in steps) foreach (var x in HienCheck.Bad(st.Row)) bad.Add($"B{st.Index}: {x}");
         Ok(bad.Count == 0, $"[chung] {buoc}: cân, không ô âm, vụ cân, khung lỗi + dòng B + Đang ở đâu khớp", string.Join("\n", bad));
         return row;
     }
