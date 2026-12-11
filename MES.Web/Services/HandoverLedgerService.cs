@@ -419,12 +419,38 @@ namespace MES.Web.Services
         public decimal XlTuL  { get; set; }   // phần đạt Kết quả sửa ở ô Hàng lỗi (tự sửa) vào giữ ô đó
         public decimal XlTuGS { get; set; }   // phần XlTuS đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)
         public decimal XlTuGL { get; set; }   // phần XlTuL đã giao đi
-        public decimal HienNhanLoiXl => NhanLoiXl - XlTuS - XlTuL;
-        public decimal HienGiaoLoiXl => GiaoLoiXl - XlTuGS - XlTuGL;
-        public decimal HienGiaoSua   => GiaoSua - XlTuS + XlTuGS;
-        public decimal HienGiaoLoi   => GiaoLoi - XlTuL + XlTuGL;
-        public decimal HienNhanTong  => NhanTong - XlTuS - XlTuL;
-        public decimal HienGiaoTong  => GiaoTong - XlTuS - XlTuL;
+        public decimal HienNhanLoiXl => NhanLoiXl - XlTuS - XlTuL + KnNhanLoiXl;   // [TH23-KN] + phần lỗi lúc nhận (không nhận)
+        public decimal HienGiaoLoiXl => GiaoLoiXl - XlTuGS - XlTuGL + KnGiaoLoiXl;
+        public decimal HienGiaoSua   => GiaoSua - XlTuS + XlTuGS + KnGiaoSua;
+        public decimal HienGiaoLoi   => GiaoLoi - XlTuL + XlTuGL + KnGiaoLoi;
+        public decimal HienNhanTong  => NhanTong - XlTuS - XlTuL + KnNhanTong;
+        public decimal HienGiaoTong  => GiaoTong - XlTuS - XlTuL + KnGiaoTong;
+        // [TH23-KN 2026-12-11] CHỈ ĐỂ HIỂN THỊ — lỗi đếm lúc nhận phiếu theo luật khách 11/12 (mockup PH1112_TH3 cách 2 + TH3 23/11 "3 chiếc lỗi lúc nhận ở lại Kho,
+        //   không cộng Nhận / Giao"; Sơ đồ chung "lỗi lúc nhận ở lại bên giao" — mọi bộ phận). Lần nhận kiểu mới (HandoverLedgerService.IsKn: có NG, không phiếu trả tự lập,
+        //   giờ ≥ KnFrom, ô nhận không phải Hàng lỗi / Hàng sửa): sổ gốc đi y như lần nhận trước 23/10 (NG vào thẳng ô Hàng lỗi bên giao — nhánh back == null, Tồn /
+        //   Chưa làm / Còn giao / vụ / K5 đúng như cũ), bảng KHÔNG hiện 4 khoản của chiếc lỗi không nhận: bên nhận Nhận · (ô nhận) − n, Giao · Hàng lỗi − n;
+        //   bên giao Giao · (ô lấy) − n, Nhận · Hàng lỗi − n. Thêm 2 trường hợp theo mockup: bên giao tự sửa đạt chiếc đó về hàng tốt của mình (không hiện Giao · Hàng lỗi
+        //   + Nhận · Hàng lỗi đã xử lý); bên nhận sửa giúp chiếc nó chưa từng nhận (Kho gửi sửa) đạt → tính lại là Hàng mới ở cả 2 bên (TH3 bước 5 — 9 / 9 / 0).
+        //   Mỗi khoản cộng trừ cân trong 1 nhóm → Hiện Nhận − Hiện Giao = Nhận − Giao (Tồn không đổi). Không công thức nào ngoài bảng / diễn giải đọc các số dưới.
+        //   Nguồn: KHÁCH 11/12 (trả lời 3 ảnh "như mình gửi" — TH3 cách 2) + 23/11 (mockup TH3, Sơ đồ chung); HÙNG 11/12 14:30 OK bản em hiểu 5 ý.
+        public decimal KnNhanMoi   { get; set; }
+        public decimal KnNhanLoi   { get; set; }
+        public decimal KnNhanSua   { get; set; }
+        public decimal KnNhanLoiXl { get; set; }
+        public decimal KnNhanLamHo { get; set; }
+        public decimal KnGiaoMoi   { get; set; }
+        public decimal KnGiaoLoi   { get; set; }
+        public decimal KnGiaoSua   { get; set; }
+        public decimal KnGiaoLoiXl { get; set; }
+        public decimal KnGiaoLamHo { get; set; }
+        public decimal KnNhanTong  => KnNhanMoi + KnNhanLoi + KnNhanSua + KnNhanLoiXl + KnNhanLamHo;
+        public decimal KnGiaoTong  => KnGiaoMoi + KnGiaoLoi + KnGiaoSua + KnGiaoLoiXl + KnGiaoLamHo;
+        public decimal HienNhanMoi   => NhanMoi + KnNhanMoi;
+        public decimal HienNhanLoi   => NhanLoi + KnNhanLoi;
+        public decimal HienNhanSua   => NhanSua + KnNhanSua;
+        public decimal HienNhanLamHo => NhanLamHo + KnNhanLamHo;
+        public decimal HienGiaoMoi   => GiaoMoi + KnGiaoMoi;
+        public decimal HienGiaoLamHo => GiaoLamHo + KnGiaoLamHo;
         /// <summary>Tồn = ΣNhận − ΣGiao + Chờ nhận + Chờ KCS. [GN-RECV-NG] trước: ΣNhận − ΣGiao (hàng chờ nhận nằm ngoài, ở dòng Đang giao). [GC-SUA-TAI-CHO] + Chờ KCS.</summary>
         public decimal Ton      { get; set; }
 
@@ -1798,16 +1824,29 @@ namespace MES.Web.Services
             // [GN-RECV-NG] Master list mục 38: lần nhận có phiếu trả tự lập → bên giao chỉ có Nhận · Hàng lỗi khi đã bấm Nhận phiếu đó,
             // phần chưa nhận nằm ở ô Chờ nhận của bên giao. Lần nhận cũ (trước bản này, không có phiếu trả) giữ cách cũ: vào thẳng Nhận · Hàng lỗi.
             // [GN-CELL2] tách thành hàm dùng chung (phiếu theo ô và phiếu theo NC); bucket = ô bên nhận trả lại từ đó.
-            void NgBack(InTx t, string purpose, InRecv r, string bucket, bool skipReceiver, LedgerCase ngCs)   // [VULOI] ngCs = vụ của phần NG
+            // [TH23-KN 2026-12-11] lần nhận kiểu mới (bên nhận không nhận chiếc lỗi): vụ → (bên giao S, bên nhận R, số không nhận) — cho 2 trường hợp hiển thị
+            //   "bên giao tự sửa đạt" / "bên nhận sửa giúp chiếc chưa từng nhận" ở phần Kết quả sửa (bên dưới). Chỉ hiển thị.
+            var knCase = new Dictionary<long, (string S, string R, decimal N, bool Moi)>();   // Moi = mọi lần không nhận của vụ đều từ phiếu Hàng mới thường (S Giao · Hàng mới → R Nhận · Hàng mới)
+            var knUsedT = new Dictionary<long, decimal>();   // phần bên giao tự sửa đạt đã tính "về hàng tốt, không hiện"
+            var knUsedS = new Dictionary<long, decimal>();   // phần bên nhận sửa giúp đạt đã tính lại là Hàng mới
+            var loiOut = new Dictionary<(string G, long C), decimal>();            // chiếc của vụ rời ô Hàng lỗi nhóm G bằng phiếu (gửi sửa / chuyển / huỷ / trả khách…)
+            var suaSent = new Dictionary<(long C, string F, string T), decimal>(); // phiếu ô Hàng lỗi F → ô Hàng sửa T của vụ (nhờ sửa)
+            var knXl = new List<(string S, long TxId, decimal N, LedgerDoc Doc)>();   // lần nhận kiểu mới của phiếu từ ô Hàng lỗi đã xử lý: chia cột bên giao sau FIFO XL-TU-SUA-HIEN
+            static void DAdd<TK>(Dictionary<TK, decimal> d, TK k, decimal q) where TK : notnull => d[k] = (d.TryGetValue(k, out var v) ? v : 0m) + q;
+            // [TH23-KN] knS = cột bên giao (GiaoMoi / GiaoLoi / GiaoSua / GiaoLoiXl / GiaoLamHo; "" = không chỉnh bên giao; "XL" = chia sau FIFO),
+            //   knR = cột bên nhận (NhanMoi / NhanLoiXl / NhanLamHo). null = lần nhận không phải kiểu mới (như cũ).
+            void NgBack(InTx t, string purpose, InRecv r, string bucket, bool skipReceiver, LedgerCase ngCs, string? knS = null, string? knR = null)   // [VULOI] ngCs = vụ của phần NG
             {
                 autoBySrc.TryGetValue(r.Id, out var back);
+                bool kn = back == null && knS != null;   // [TH23-KN]
                 var lbl = bucket switch
                 {
                     "glSuaNg" => "Giao Hàng lỗi (trả lại hàng nhờ sửa bị NG lúc nhận)",
                     "glLamHo" => "Giao Hàng lỗi (trả lại hàng giao theo NC)",
                     _         => "Giao Hàng lỗi (trả nơi gây lỗi)"
                 };
-                var ngText = TxText(t, purpose) + $" · bên nhận đếm NG {r.Ng:0.##}" + (back == null ? ", trả ngay bên giao" : $" → phiếu trả #{back.Id}");
+                var ngText = TxText(t, purpose) + $" · bên nhận đếm NG {r.Ng:0.##}"
+                           + (kn ? $", không nhận — ở lại ô Hàng lỗi {GroupLabel(t.From)}" : back == null ? ", trả ngay bên giao" : $" → phiếu trả #{back.Id}");   // [TH23-KN] chữ
                 // Bên nhận (thành phẩm Kho đếm NG: Kho không giữ thành phẩm nên không ghi ô của Kho)
                 if (!skipReceiver)
                 {
@@ -1819,7 +1858,29 @@ namespace MES.Web.Services
                 {
                     Add(t.From, "nl", "Nhận Hàng lỗi", r.Ng, new LedgerDoc { Kind = "NHAN", RefId = t.Id, At = r.At, Text = ngText });
                     CHold(ngCs, t.From, HandoverCell.Loi, r.Ng, r.At); CAdd(ngCs.NhanLoi, t.From, r.Ng);   // [VULOI]
-                    CHop(ngCs, "TRA", t.From, t.To, HandoverCell.Loi, r.Ng, $"Phiếu #{t.Id}", t.Id, r.At);
+                    CHop(ngCs, kn ? "KN" : "TRA", t.From, t.To, HandoverCell.Loi, r.Ng, $"Phiếu #{t.Id}", t.Id, r.At);   // [TH23-KN] chặng "không nhận"
+                    if (kn)
+                    {   // [TH23-KN] chỉ hiển thị: 4 khoản của chiếc lỗi không nhận không hiện trên bảng (mỗi nhóm cân trong nhóm)
+                        LedgerDoc KD() => new LedgerDoc { Kind = "NHAN", RefId = t.Id, At = r.At, Text = ngText };
+                        if (!skipReceiver)
+                        {
+                            if (knR != null) Add(t.To, "knN:" + knR, "Lỗi lúc nhận — không nhận (chiếc lỗi ở lại ô Hàng lỗi bên giao)", -r.Ng, KD());
+                            Add(t.To, "knN:GiaoLoi", "Lỗi lúc nhận — không nhận (không tính là trả hàng lỗi)", -r.Ng, KD());
+                        }
+                        if (knS != "")   // "" = phiếu tự trả "Sửa chưa đạt" (bên giao đã trừ ở Nhận · Hàng lỗi — N18): bên giao giữ như sổ (chiếc quay lại hiện ở Nhận · Hàng lỗi)
+                        {
+                            if (knS == "XL") knXl.Add((t.From, t.Id, r.Ng, KD()));
+                            else Add(t.From, "knN:" + knS, "Bên nhận không nhận chiếc lỗi (lỗi lúc nhận) — chiếc đó ở lại ô Hàng lỗi của mình", -r.Ng, KD());
+                            Add(t.From, "knN:NhanLoi", "Lỗi lúc nhận — bên nhận không nhận, không tính là nhận lại hàng lỗi", -r.Ng, KD());
+                        }
+                        // [TH23-KN rà độc lập 11/12 Thấp 2] phiếu tự trả "Sửa chưa đạt" (knS "") không ghi: chiếc quay lại đã hiện ở Nhận · Hàng lỗi bên giao như sổ.
+                        // [TH23-KN rà độc lập 11/12 Thấp 1] Moi: chỉ phiếu Hàng mới thường (không thành phẩm Kho nhận) mới được "sửa giúp đạt → tính lại Hàng mới" ở dưới
+                        //   (Kho giao thẳng Taro / theo NC / ô XL / ô Hàng lỗi… cột đã trừ khác → giữ hiển thị như sửa thường, không cộng nhầm cột).
+                        bool moi = knS == "GiaoMoi" && knR == "NhanMoi" && !skipReceiver;
+                        if (ngCs.Id != 0 && knS != "")
+                            knCase[ngCs.Id] = knCase.TryGetValue(ngCs.Id, out var kc0) && kc0.S == t.From && kc0.R == t.To ? (kc0.S, kc0.R, kc0.N + r.Ng, kc0.Moi && moi)
+                                            : knCase.ContainsKey(ngCs.Id) ? kc0 : (t.From, t.To, r.Ng, moi);
+                    }
                 }
                 else
                 {
@@ -1859,6 +1920,7 @@ namespace MES.Web.Services
                     row.TxFromCell[t.Id] = HandoverCell.Loi;   // [GN-NG-TRACE] chỉ ghi lại, không tính
                     {   // [VULOI] vụ ra khỏi PO từ ô Hàng lỗi bên giao
                         var csO = Cs(t.NgCaseId);
+                        DAdd(loiOut, (t.From, t.NgCaseId ?? 0), t.Issued);   // [TH23-KN] chỉ hiển thị
                         CHold(csO, t.From, HandoverCell.Loi, -t.Issued, t.At);
                         if (isScrap) { csO.Huy += t.Issued; CAdd(csO.HuyBy, t.From, t.Issued); }
                         else { csO.TraKhach += t.Issued; CAdd(csO.KhachBy, t.From, t.Issued); }
@@ -1943,7 +2005,15 @@ namespace MES.Web.Services
                         var csK = Cs(r.NgCaseId);   // phôi lỗi đếm lúc Taro nhận: vụ mới ở HTSP, trả Kho (không gắn LamHoNhan — không phải chiếc của chuỗi Gia công)
                         csK.SinhRa += r.Ng; csK.HelpFromNc ??= VaoCode;   // sửa đạt về Gia công: như hàng mới (chưa qua NC nào)
                         CHop(csK, "PS", t.To, t.From, null, r.Ng, txDocName, t.Id, r.At);
-                        NgBack(t, purpose, r, "glLamHo", false, csK);
+                        bool knK = !autoBySrc.ContainsKey(r.Id) && IsKn(r, false, null);   // [TH23-KN] phôi lỗi Taro không nhận: ở lại ô Hàng lỗi Kho
+                        NgBack(t, purpose, r, "glLamHo", false, csK, knK ? "GiaoMoi" : null, knK ? "NhanLamHo" : null);
+                        if (knK)
+                        {   // [TH23-KN] Gia công tính nhận vào + giao theo NC cùng số khi Taro nhận (rec gồm cả NG) — chiếc không nhận: không hiện ở cả 2 cột
+                            var kd = new LedgerDoc { Kind = "NHAN", RefId = t.Id, At = r.At, Text = TxText(t, purpose) + $" · Taro không nhận {r.Ng:0.##} phôi lỗi (ở lại ô Hàng lỗi Kho)" };
+                            Add("GC", "knN:NhanMoi", "Phôi lỗi Taro không nhận (Kho giao thẳng Taro) — không tính nhận vào", -r.Ng, kd);
+                            Add("GC", "knN:GiaoLamHo", "Phôi lỗi Taro không nhận (Kho giao thẳng Taro) — không tính giao theo NC", -r.Ng,
+                                new LedgerDoc { Kind = kd.Kind, RefId = kd.RefId, At = kd.At, Text = kd.Text });
+                        }
                     }
                     continue;
                 }
@@ -2022,6 +2092,8 @@ namespace MES.Web.Services
                         else Add(t.From, "glTu", "Giao Hàng lỗi (tự sửa xong, trả nơi phát hiện)", giao, txDoc);
                         if (!prevNg)
                         {   // [VULOI] vụ rời ô Hàng lỗi bên giao, đang chuyển
+                            DAdd(loiOut, (t.From, t.NgCaseId ?? 0), giao);                                              // [TH23-KN] chỉ hiển thị
+                            if (desig == HandoverCell.Sua) DAdd(suaSent, (t.NgCaseId ?? 0, t.From, t.To), giao);         // [TH23-KN] chỉ hiển thị
                             CHold(csT!, t.From, HandoverCell.Loi, -giao, t.At); csT!.Transit += giao;
                             if (desig is HandoverCell.Xl or HandoverCell.Moi) csT.TuXuLy.Add(t.From);
                             bool tvS = HandoverCell.IsTraVe(t.ToCell);   // [N18-TRAVE] nhóm sửa: bỏ chặng "Nhận lỗi" của phần chưa đạt vừa trả về (không tính là nhóm đó nhận lỗi)
@@ -2080,7 +2152,8 @@ namespace MES.Web.Services
                                                                                         //   vụ 0 (hàng lỗi cũ chưa mã, gom chung) không gắn cờ — rà độc lập Gói 11 L1
                         csH.SinhRa += r.Ng;
                         CHop(csH, "PS", t.To, t.From, null, r.Ng, txDocName, t.Id, r.At);
-                        NgBack(t, purpose, r, purpose == HandoverPurpose.HelpSend ? "glLamHo" : "glTra", false, csH);
+                        bool knH = !autoBySrc.ContainsKey(r.Id) && IsKn(r, false, null);   // [TH23-KN] phiếu theo NC: chiếc lỗi không nhận ở lại bên giao
+                        NgBack(t, purpose, r, purpose == HandoverPurpose.HelpSend ? "glLamHo" : "glTra", false, csH, knH ? "GiaoLamHo" : null, knH ? "NhanLamHo" : null);
                     }
                 }
                 else foreach (var r in t.Receives.OrderBy(x => x.At))
@@ -2163,7 +2236,16 @@ namespace MES.Web.Services
                     }
                     // NG đếm lúc nhận: nhận vào ô Hàng lỗi thì toàn bộ đã là hàng lỗi, không trả lại lần nữa
                     if (r.Ng > 0 && cell != HandoverCell.Loi)
-                        NgBack(t, purpose, r, cell == HandoverCell.Sua ? "glSuaNg" : "glTra", tpHere, ngCs!);
+                    {
+                        // [TH23-KN] lần nhận kiểu mới: cột bên giao theo ô lấy hàng của phiếu, cột bên nhận theo ô nhận (chỉ hiển thị)
+                        bool knC = !autoBySrc.ContainsKey(r.Id) && IsKn(r, false, cell);
+                        string? kS = !knC ? null : HandoverCell.IsTraVe(t.ToCell) ? "" : fromCell switch
+                        {
+                            HandoverCell.Moi => "GiaoMoi", HandoverCell.Loi => "GiaoLoi", HandoverCell.Sua => "GiaoSua", HandoverCell.Xl => "XL", _ => ""
+                        };
+                        string? kR = !knC ? null : cell == HandoverCell.Xl ? "NhanLoiXl" : "NhanMoi";
+                        NgBack(t, purpose, r, cell == HandoverCell.Sua ? "glSuaNg" : "glTra", tpHere, ngCs!, kS, kR);
+                    }
                 }
             }
 
@@ -2397,11 +2479,52 @@ namespace MES.Web.Services
                     if (c.Auto) CHop(csR, "XN", g, null, HandoverCell.Xl, c.Ok + c.Ng, $"Sửa đạt (không cần KCS — N17) · Kết quả sửa #{rp.Id}", c.Id, c.At);   // [N17-KCS-BO]
                     else CHop(csR, "XN", g, "KCS", HandoverCell.Xl, c.Ok + c.Ng, $"KCS xác nhận #{c.Id}", c.Id, c.At);
                 }
+                // [TH23-KN 2026-12-11] CHỈ HIỂN THỊ — chiếc lỗi lúc nhận (bên nhận không nhận) được sửa đạt, hàng đạt về hàng tốt (đích "" — Kho: phôi còn;
+                //   nhóm khác: vào Chưa làm như hàng mới). Chỉ tính phần đã xác nhận đạt (N17: ngay lúc ghi) → mỗi nhóm cân trong nhóm.
+                //   (1) Bên giao S tự sửa (ô Hàng lỗi): chiếc chưa từng ra khỏi S trên bảng → không hiện Giao · Hàng lỗi (tự sửa) + Nhận · Hàng lỗi đã xử lý.
+                //       Trần = số không nhận − số đã rời ô Hàng lỗi S bằng phiếu (gửi sửa / huỷ / trả khách…: đã hiện trên bảng, chiếc quay lại là chiếc "thường").
+                //       Mockup PH1112_TH3 / TH3 bước 3: Kho tự sửa đạt 2, giao Gia công Hàng mới 2 — Kho Giao · Hàng lỗi không có 2 chiếc này.
+                //   (2) Bên nhận R sửa giúp (ô Hàng sửa, phiếu S → R nhờ sửa) chiếc R chưa từng nhận: đạt → tính lại là Hàng mới ở cả 2 bên — S Giao · Hàng lỗi → Giao · Hàng mới,
+                //       R Nhận · Hàng sửa → Nhận · Hàng mới; R không hiện Giao · Hàng sửa + Nhận · Hàng lỗi đã xử lý (TH3 bước 5 "chuyển 1 chiếc từ Hàng sửa sang Hàng mới,
+                //       không lập phiếu" — 9 / 9 / 0). Trần = số đã gửi S → R ô Hàng sửa của vụ.
+                //   Nguồn: KHÁCH 23/11 (mockup TH3) + 11/12 (PH1112_TH3 cách 2); HÙNG 11/12 14:30.
+                if (rp.NgCaseId is long kcId && knCase.TryGetValue(kcId, out var kc) && rdest == "" && rp.Checks.Sum(c => c.Ok) is var okKn && okKn > 0)
+                {
+                    if (rp.Cell == HandoverCell.Loi && g == kc.S)
+                    {
+                        var cap = Math.Max(0, kc.N - (loiOut.TryGetValue((g, kcId), out var lo) ? lo : 0m) - (knUsedT.TryGetValue(kcId, out var ut) ? ut : 0m));
+                        var h = Math.Min(okKn, cap);
+                        if (h > 0)
+                        {
+                            DAdd(knUsedT, kcId, h);
+                            Add(g, "knT:GiaoLoi", "Tự sửa đạt chiếc lỗi bên nhận không nhận — về lại hàng tốt (không tính giao hàng lỗi)", -h, RD());
+                            Add(g, "knT:NhanLoiXl", "Tự sửa đạt chiếc lỗi bên nhận không nhận — về lại hàng tốt (không tính nhận hàng đã xử lý)", -h, RD());
+                        }
+                    }
+                    else if (rp.Cell == HandoverCell.Sua && g == kc.R && g != kc.S && kc.Moi)   // [TH23-KN rà độc lập 11/12 Thấp 1] chỉ vụ không nhận từ phiếu Hàng mới thường
+                    {
+                        var cap = Math.Max(0, (suaSent.TryGetValue((kcId, kc.S, kc.R), out var ss) ? ss : 0m) - (knUsedS.TryGetValue(kcId, out var us) ? us : 0m));
+                        var h = Math.Min(okKn, cap);
+                        if (h > 0)
+                        {
+                            DAdd(knUsedS, kcId, h);
+                            var sLbl = $"{GroupLabel(g)} sửa giúp đạt chiếc nó chưa từng nhận (lỗi lúc nhận) — tính lại là Hàng mới";
+                            Add(kc.S, "knS:GiaoLoi", sLbl + " (không tính gửi sửa)", -h, RD());
+                            Add(kc.S, "knS:GiaoMoi", sLbl, h, RD());
+                            Add(g, "knS:NhanSua", "Sửa giúp đạt chiếc chưa từng nhận (lỗi lúc nhận) — tính lại là Hàng mới (không tính nhận hàng sửa)", -h, RD());
+                            Add(g, "knS:NhanMoi", "Sửa giúp đạt chiếc chưa từng nhận (lỗi lúc nhận) — tính là Hàng mới", h, RD());
+                            Add(g, "knS:GiaoSua", "Sửa giúp đạt chiếc chưa từng nhận — không tính giao hàng sửa (chuyển sang Hàng mới, không lập phiếu)", -h, RD());
+                            Add(g, "knS:NhanLoiXl", "Sửa giúp đạt chiếc chưa từng nhận — không tính nhận hàng đã xử lý (chuyển sang Hàng mới)", -h, RD());
+                        }
+                    }
+                }
                 Add(g, "ckcs", "Chờ KCS xác nhận hàng sửa", rp.Waiting, RD());
             }
 
             // ── [XL-TU-SUA-HIEN 2026-12-11] Phiếu giao từ ô Tồn hàng lỗi đã xử lý: phần nào là hàng chính nhóm đó sửa đạt (FIFO theo vụ, cùng giờ: vào giữ trước, giao sau).
             //   Chỉ để hiển thị — không đổi khoản gốc nào ("gx", "nxGiu", "gs", "glTu"…). Giao vượt phần đang giữ (K1) → phần dư coi như hàng nhận vào (như cũ).
+            var xlTxAlloc = new Dictionary<long, (decimal, decimal, decimal)>();   // [TH23-KN] phiếu từ ô XL: (tổng, phần S, phần L) — chỉ hiển thị
+            var knXlUsed = new Dictionary<(long, string), decimal>();
             foreach (var grpEv in xlEv.Select((x, i) => (x, i)).GroupBy(p => (p.x.G, p.x.Case)))
             {
                 var held = new List<(decimal Left, string Kind)>();
@@ -2416,10 +2539,34 @@ namespace MES.Web.Services
                         held[hi] = (held[hi].Left - tk, held[hi].Kind);
                         need -= tk;
                         if (held[hi].Kind is "S" or "L")
+                        {
                             Add(ev.G, held[hi].Kind == "S" ? "xlTuGS" : "xlTuGL", "Hàng mình sửa đạt — đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", tk,
                                 new LedgerDoc { Kind = ev.Doc.Kind, RefId = ev.Doc.RefId, At = ev.Doc.At, Text = ev.Doc.Text });
+                            var a0 = xlTxAlloc.TryGetValue(ev.Doc.RefId, out var a1) ? a1 : (0m, 0m, 0m);   // [TH23-KN] phần S / L của phiếu
+                            xlTxAlloc[ev.Doc.RefId] = held[hi].Kind == "S" ? (a0.Item1, a0.Item2 + tk, a0.Item3) : (a0.Item1, a0.Item2, a0.Item3 + tk);
+                        }
                     }
+                    if (!xlTxAlloc.ContainsKey(ev.Doc.RefId)) xlTxAlloc[ev.Doc.RefId] = (0m, 0m, 0m);
+                    var a2 = xlTxAlloc[ev.Doc.RefId]; xlTxAlloc[ev.Doc.RefId] = (a2.Item1 + ev.Qty, a2.Item2, a2.Item3);   // [TH23-KN] tổng số phiếu
                 }
+            }
+            // [TH23-KN 2026-12-11] lần nhận kiểu mới của phiếu từ ô Hàng lỗi đã xử lý: chiếc không nhận trừ ở đúng cột bảng đang hiện phiếu đó
+            //   (phần "hàng mình sửa đạt" hiện ở Giao · Hàng sửa / Hàng lỗi — XL-TU-SUA-HIEN; phần còn lại ở Giao · Hàng lỗi đã xử lý). Chỉ hiển thị.
+            foreach (var kx in knXl)
+            {
+                var (tot, aS, aL) = xlTxAlloc.TryGetValue(kx.TxId, out var ax) ? ax : (0m, 0m, 0m);
+                decimal left = kx.N;
+                var other = Math.Max(0, tot - aS - aL - knXlUsed.GetValueOrDefault((kx.TxId, "X")));
+                foreach (var (col, avail, uk) in new[] { ("GiaoLoiXl", other, "X"), ("GiaoSua", aS - knXlUsed.GetValueOrDefault((kx.TxId, "S")), "S"), ("GiaoLoi", aL - knXlUsed.GetValueOrDefault((kx.TxId, "L")), "L") })
+                {
+                    var tk = Math.Min(left, Math.Max(0, avail));
+                    if (tk <= 0) continue;
+                    left -= tk; DAdd(knXlUsed, (kx.TxId, uk), tk);
+                    Add(kx.S, "knN:" + col, "Bên nhận không nhận chiếc lỗi (lỗi lúc nhận) — chiếc đó ở lại ô Hàng lỗi của mình", -tk,
+                        new LedgerDoc { Kind = kx.Doc.Kind, RefId = kx.Doc.RefId, At = kx.Doc.At, Text = kx.Doc.Text });
+                }
+                if (left > 0) Add(kx.S, "knN:GiaoLoiXl", "Bên nhận không nhận chiếc lỗi (lỗi lúc nhận) — chiếc đó ở lại ô Hàng lỗi của mình", -left,   // dữ liệu lạ: như cột phiếu
+                    new LedgerDoc { Kind = kx.Doc.Kind, RefId = kx.Doc.RefId, At = kx.Doc.At, Text = kx.Doc.Text });
             }
 
             // Đã làm (OK) theo luật từng nhóm
@@ -2462,6 +2609,11 @@ namespace MES.Web.Services
                 G.GiaoLoiXl = V("gx"); // [GN-LEDGER] trước 10/11 luôn 0 · [SUA-XL-GIU] hàng đã sửa giao tiếp từ ô Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện)
                 G.XlGiu     = V("nxGiu") - V("gx");   // [SUA-XL-GIU] Tồn hàng lỗi đã xử lý (hàng đã sửa, giữ vụ)
                 G.XlTuS = V("xlTuS"); G.XlTuL = V("xlTuL"); G.XlTuGS = V("xlTuGS"); G.XlTuGL = V("xlTuGL");   // [XL-TU-SUA-HIEN] chỉ hiển thị (Hien*)
+                {   // [TH23-KN 2026-12-11] chỉ hiển thị (Hien*): lỗi lúc nhận không nhận / bên giao tự sửa đạt / bên nhận sửa giúp chiếc chưa từng nhận
+                    decimal K(string col) => V("knN:" + col) + V("knT:" + col) + V("knS:" + col);
+                    G.KnNhanMoi = K("NhanMoi"); G.KnNhanLoi = K("NhanLoi"); G.KnNhanSua = K("NhanSua"); G.KnNhanLoiXl = K("NhanLoiXl"); G.KnNhanLamHo = K("NhanLamHo");
+                    G.KnGiaoMoi = K("GiaoMoi"); G.KnGiaoLoi = K("GiaoLoi"); G.KnGiaoSua = K("GiaoSua"); G.KnGiaoLoiXl = K("GiaoLoiXl"); G.KnGiaoLamHo = K("GiaoLamHo");
+                }
                 G.GiaoLamHo = V("ghSend") + V("ghRet");
                 G.ChoNhan   = V("cn");                              // [GN-RECV-NG] mục 37
                 G.ChoKcs    = V("ckcs");                            // [GC-SUA-TAI-CHO] hàng sửa đạt chờ KCS xác nhận
@@ -2517,6 +2669,35 @@ namespace MES.Web.Services
                 HienAdj("GiaoSua",   ("xlTuS", "Phần sửa đạt vào giữ — không tính giao lúc ghi Kết quả sửa", -1), ("xlTuGS", "Phần sửa đạt đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", 1));
                 HienAdj("GiaoLoi",   ("xlTuL", "Phần sửa đạt vào giữ — không tính giao lúc ghi Kết quả sửa", -1), ("xlTuGL", "Phần sửa đạt đã giao đi (phiếu từ ô Hàng lỗi đã xử lý)", 1));
                 HienAdj("GiaoLoiXl", ("xlTuGS", "Hàng mình sửa đạt (đã tính ở Giao · Hàng sửa)", -1), ("xlTuGL", "Hàng mình sửa đạt (đã tính ở Giao · Hàng lỗi)", -1));
+                // [TH23-KN 2026-12-11] diễn giải theo số HIỂN THỊ: khoản lỗi lúc nhận không nhận (knN) / tự sửa đạt về hàng tốt (knT) / sửa giúp tính lại Hàng mới (knS)
+                foreach (var col in new[] { "NhanMoi", "NhanLoi", "NhanSua", "NhanLoiXl", "NhanLamHo", "GiaoMoi", "GiaoLoi", "GiaoSua", "GiaoLoiXl", "GiaoLamHo" })
+                {
+                    if (!G.Explains.TryGetValue(col, out var ke)) continue;
+                    bool any = false;
+                    foreach (var pre in new[] { "knN:", "knT:", "knS:" })
+                    {
+                        if (!acc.TryGetValue((code, pre + col), out var kt) || kt.Value == 0) continue;
+                        ke.Terms.Add(new LedgerTerm { Label = kt.Label, Value = Math.Abs(kt.Value), Sign = kt.Value < 0 ? -1 : 1, Docs = kt.Docs });
+                        ke.Formula += (kt.Value < 0 ? " − " : " + ") + kt.Label;
+                        any = true;
+                    }
+                    if (!any) continue;
+                    ke.Result = ke.Terms.Sum(x => x.Sign * x.Value);
+                    ke.Note = (ke.Note == null ? "" : ke.Note + " ") + "Lỗi đếm lúc nhận: bên nhận không nhận chiếc lỗi — chiếc đó ở lại ô Hàng lỗi bên giao, không cộng vào Nhận / Giao (mockup TH3, khách 11/12). "
+                            + "Chiếc bên nhận sửa giúp (chưa từng nhận) sửa đạt tính lại là Hàng mới ở cả 2 bên.";
+                }
+                // [TH23-KN rà độc lập 11/12 Trung 3] Chưa làm / Phôi còn / Tồn hàng lỗi vẫn tính theo sổ gốc (đúng số) nhưng khoản "Nhận Hàng mới" / "Trả hàng lỗi" /
+                //   "Giao Hàng mới" / "Nhận Hàng lỗi" trong diễn giải gồm cả chiếc lỗi lúc nhận không nhận, khác số trên bảng → ghi chú cho người xem khỏi hiểu lầm. Chỉ chữ.
+                {
+                    decimal knNhan = -(V("knN:NhanMoi") + V("knN:NhanLamHo") + V("knN:NhanLoiXl")), knVe = -V("knN:NhanLoi");
+                    void KnNote(string key, string txt) { if (G.Explains.TryGetValue(key, out var ex0)) ex0.Note = (ex0.Note == null ? "" : ex0.Note + " ") + txt; }
+                    if (knNhan > 0)
+                        KnNote("ChuaLam", $"Lỗi đếm lúc nhận: \"Nhận Hàng mới\" / \"Trả hàng lỗi\" ở đây gồm {knNhan:0.##} chiếc lỗi mình không nhận (ở lại ô Hàng lỗi bên giao) — 2 khoản bù nhau, bảng Nhận / Giao không hiện các chiếc này.");
+                    if (knVe > 0)
+                        KnNote("LoiGiu", $"Lỗi đếm lúc nhận: \"Nhận Hàng lỗi\" ở đây gồm {knVe:0.##} chiếc bên nhận không nhận — chiếc đó vẫn ở ô Hàng lỗi của mình (bảng Nhận · Hàng lỗi không hiện).");
+                    if (-V("knN:GiaoMoi") is var knGm && knGm > 0)
+                        KnNote("ConGiao", $"Lỗi đếm lúc nhận: \"Giao Hàng mới\" ở đây gồm {knGm:0.##} chiếc bên nhận không nhận — các chiếc đó đang ở Tồn hàng lỗi (bảng Giao · Hàng mới chỉ tính số bên nhận nhận đạt).");
+                }
                 {
                     var xe = new LedgerExplain { Title = $"{G.Label} · Tồn hàng lỗi đã xử lý", Formula = "Hàng đã sửa nhận vào giữ − Giao Hàng lỗi đã xử lý", Rule = "SUA-XL-GIU", Result = G.XlGiu,
                         Note = "Hàng đã sửa xong, đạt, nhóm này đã làm xong chiếc đó trước lúc phát hiện lỗi: không ghi WTS số lượng, chờ giao tiếp về nơi phát hiện lỗi (giữ vụ). Giờ làm lại ghi \"Việc không làm ra SP\"." };   // [N17-KCS-BO] chữ: bỏ "KCS đã xác nhận đạt"
@@ -3062,14 +3243,15 @@ namespace MES.Web.Services
                         Text = HandoverCell.IsLamHoLoi(purpose, t.FromCell)
                             ? $"{GroupLabel(t.To)} nhận {r.Ok + r.Ng:0.##} hàng làm hộ bị lỗi · ô Hàng lỗi (cùng vụ) · từ {GroupLabel(t.From)} · phiếu #{t.Id}"
                             : purpose is HandoverPurpose.HelpSend or HandoverPurpose.HelpReturn
-                            ? $"{GroupLabel(t.To)} nhận {r.Ok + r.Ng:0.##} " + (IsKhoTaro(t, purpose) ? "phôi Kho giao thẳng Taro" : "giao theo NC") + (r.Ng > 0 ? (back != null ? $" (NG {r.Ng:0.##} → phiếu trả #{back.Id})" : $" (NG {r.Ng:0.##} trả ngay)") : "") + $" · từ {GroupLabel(t.From)} · phiếu #{t.Id}"   // [KHO-TARO-THANG] chữ dòng B nhận phiếu Kho giao thẳng
-                            : $"{GroupLabel(t.To)} nhận {r.Ok + r.Ng:0.##} · ô {HandoverCell.Label(recCell)}"
+                            ? $"{GroupLabel(t.To)} nhận {(back == null && IsKn(r, false, null) ? r.Ok : r.Ok + r.Ng):0.##} " + (IsKhoTaro(t, purpose) ? "phôi Kho giao thẳng Taro" : "giao theo NC") + (r.Ng > 0 ? (back != null ? $" (NG {r.Ng:0.##} → phiếu trả #{back.Id})" : IsKn(r, false, null) ? $" (lỗi {r.Ng:0.##} không nhận — ở lại ô Hàng lỗi {GroupLabel(t.From)})" /* [TH23-KN] */ : $" (NG {r.Ng:0.##} trả ngay)") : "") + $" · từ {GroupLabel(t.From)} · phiếu #{t.Id}"   // [KHO-TARO-THANG] chữ dòng B nhận phiếu Kho giao thẳng
+                            : $"{GroupLabel(t.To)} nhận {(back == null && IsKn(r, false, recCell) ? r.Ok : r.Ok + r.Ng):0.##} · ô {HandoverCell.Label(recCell)}"   // [TH23-KN] chỉ số đạt (chiếc lỗi không nhận)
                               + (recCell == HandoverCell.Loi && HandoverCell.IsTraVe(t.ToCell) ? " (hàng sửa trả về chưa đạt — chiếc lỗi cũ, không tính lỗi mới)" : "")   // [N18-TRAVE]
                               + (recCell is HandoverCell.Xl ? XlRecvNote(inp, t, recCell) : "")   // [XL-CHU-B] hàng đã sửa: giữ / đã làm — không WTS · [SUA-HO-TRA-NGUOC] Gia công: xong NC
                               + CellChangeNote(desigCell, r)   // [GN-CELL2]
                               + (!string.IsNullOrEmpty(r.ToNC) ? $" · vào {NcText(r.ToNC)}" : "")   // [NHAN-DOI-O-NC] NC của lần nhận
                               + (r.Ng > 0 && recCell != HandoverCell.Loi ? (back != null   // [GN-RECV-NG2][GN-CELL2] nhận vào ô Hàng lỗi: số ở ô NG là hàng lỗi nhận, không phải "NG lúc nhận"
                                     ? $" · NG lúc nhận {r.Ng:0.##} → phiếu trả #{back.Id} chờ {GroupLabel(t.From)} nhận"   // [GN-RECV-NG]
+                                    : IsKn(r, false, recCell) ? $" · lỗi lúc nhận {r.Ng:0.##} — không nhận, ở lại ô Hàng lỗi {GroupLabel(t.From)} (không lập phiếu trả)"   // [TH23-KN]
                                     : $" · NG lúc nhận {r.Ng:0.##} trả ngay {GroupLabel(t.From)}") : "")
                               + (isAuto ? " (hàng lỗi trả lại lúc nhận)" : "")   // [GN-RECV-NG]
                               + $" · từ {GroupLabel(t.From)} · phiếu #{t.Id}"
@@ -3839,6 +4021,22 @@ namespace MES.Web.Services
         /// <summary>[N19-BU-VU] Phiếu khách gửi bù nhận từ giờ này (giờ máy chủ) mới phải giao theo mã vụ — phiếu bù cũ đã / sẽ đi như phôi thường (chứng từ cũ giữ nghĩa cũ).</summary>
         public static readonly DateTime BuVuFrom = new DateTime(2026, 11, 26);
 
+        // ================================================================
+        // [TH23-KN 2026-12-11] LỖI ĐẾM LÚC NHẬN — BÊN NHẬN KHÔNG NHẬN CHIẾC LỖI (thay L2 / Master list 38 "tự lập phiếu trả, bên giao bấm Nhận lại")
+        //   Khách 11/12 (3 ảnh trả lời "như mình gửi": TH3 cách 2 — 17 là hàng mới, 3 chiếc lỗi ở lại Kho) + 23/11 (mockup TH3 + Sơ đồ chung — mọi bộ phận);
+        //   HÙNG 11/12 14:30 OK bản em hiểu. Từ bản này máy chủ không lập phiếu trả tự lập nữa (HandoverService.ReceiveOnceAsync): NG lúc nhận vào thẳng ô
+        //   Hàng lỗi bên giao (mã vụ mới, nơi phát hiện = bên nhận) — sổ đi đúng nhánh cũ "lần nhận không có phiếu trả" (trước 23/10), nên Tồn / Chưa làm /
+        //   Còn giao / vụ / K5 không cần công thức mới. Phần khác chỉ là HIỂN THỊ (LedgerGroup.Kn*): chiếc lỗi không nhận không cộng vào Nhận / Giao.
+        //   Phân biệt dữ liệu: lần nhận có NG, không có phiếu trả tự lập, giờ ≥ KnFrom (bản trước luôn lập phiếu trả từ 23/10 — lần nhận không phiếu trả trước
+        //   mốc là dữ liệu rất cũ, giữ nghĩa cũ: hiện như cũ). Lần nhận có phiếu trả (bản trước) giữ nghĩa cũ ở mọi chỗ.
+        // ================================================================
+        /// <summary>[TH23-KN] Mốc phân biệt lần nhận kiểu mới (giờ máy chủ). Không đổi sau khi đưa lên máy khách.</summary>
+        public static readonly DateTime KnFrom = new DateTime(2026, 12, 11);
+        /// <summary>[TH23-KN] Lần nhận kiểu mới: có NG đếm lúc nhận, không có phiếu trả tự lập, giờ ≥ KnFrom, ô nhận không phải Hàng lỗi / Hàng sửa
+        ///   (<paramref name="cell"/> null = phiếu theo NC — cũng áp).</summary>
+        public static bool IsKn(InRecv r, bool hasBack, string? cell)
+            => r.Ng > 0 && !hasBack && r.At >= KnFrom && cell is not (HandoverCell.Loi or HandoverCell.Sua);
+
         /// <summary>[N19-BU-VU] Vụ có chiếc lỗi ĐÃ QUA Gia công (Gia công đã làm ít nhất 1 NC, hoặc bộ phận sau Gia công phát hiện) → phôi bù giao theo mã vụ (TH1b).
         ///   Không qua: Kho phát hiện (trừ NG đếm lúc Kho nhận hàng bộ phận sản xuất giao về); NG đếm lúc nhận phôi Kho giao (mọi bộ phận); Gia công báo lỗi / trả hàng lỗi công đoạn trước ở hàng chưa làm NC đầu (dòng "Nhận vào"
         ///   khi NC đầu là máy loại trừ); PO Kho giao thẳng Taro (NC đầu Taro — phôi đi Taro, không vào Gia công trước). Nguồn: CLAUDE tự chốt (HÙNG 26/11 03:49 OK).</summary>
@@ -4286,7 +4484,12 @@ namespace MES.Web.Services
             // [N23-KHO-SUA 2026-11-25] + Kho sửa / xác nhận khách hàng của vụ do bộ phận sản xuất phát hiện: giữ ô Tồn hàng lỗi đã xử lý của Kho, rồi giao về nơi báo lỗi.
             //   Dấu @XONG ở Kết quả sửa Kho chỉ có từ G-A2 (HandoverForm.RepairTarget) — chứng từ Kho cũ không dấu giữ nghĩa cũ (phôi còn).
             //   Nguồn: KHÁCH 23/11 (mockup TH4); HÙNG 23/11 16:24 (N23).
-            return ci.DetectGroup == rp.Group ? "XONG" : (ProdIdx(rp.Group) > 0 || rp.Group == "KHO") && ProdIdx(ci.DetectGroup) > 0 ? "GIU" : "";
+            // [TH23-KHO-NHO 2026-12-11] + Kho TỰ phát hiện, bộ phận sản xuất sửa giúp (dấu @XONG chỉ có từ bản này — HandoverForm.RepairTarget): giữ ô Tồn hàng lỗi
+            //   đã xử lý của nhóm sửa rồi giao về Kho ô Hàng lỗi đã xử lý (Kho nhận = phôi còn). Nguồn: KHÁCH 23/11 (mockup TH2) + 11/12 (PH1112_TH2 "đúng"); HÙNG 11/12 14:30.
+            return ci.DetectGroup == rp.Group ? "XONG"
+                 : (ProdIdx(rp.Group) > 0 || rp.Group == "KHO") && ProdIdx(ci.DetectGroup) > 0 ? "GIU"
+                 : ProdIdx(rp.Group) > 0 && ci.DetectGroup == "KHO" ? "GIU"   // [TH23-KHO-NHO]
+                 : "";
         }
 
         /// <summary>[XL-CHU-B 2026-11-10] Chữ dòng B khi hàng vào ô Hàng lỗi đã xử lý theo đích (XlDest / RepairDest). Rà độc lập Gói 15 (Thấp 5):

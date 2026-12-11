@@ -267,9 +267,15 @@ public static class FormScen
             var vk = db.NgCases.List.Last();
             Ok(vk.CauseGroupCode == "KHACH" && db.HandoverNgReports.List.Last().Origin == HandoverNgSource.DauVao, "(c) Kho tích \"Lỗi có sẵn (phôi khách)\": lỗi đầu vào do phôi khách");
             await svc.ReceiveAsync(LastTx(db), 1, 0, null, Gc);
-            await Save(db, Req("GC", Gc, HandoverForm.Loi, "TONSUA", HandoverForm.ASua, caseId: vk.NgCaseId, pass: 1, ncNext: "NC2", ncReason: "xx x"), "Phôi Kho gửi sửa: làm tiếp NC2 (sau \"như hàng mới\")", false, "không bỏ qua NC");
-            await Save(db, Req("GC", Gc, HandoverForm.Loi, "TONSUA", HandoverForm.ASua, caseId: vk.NgCaseId, pass: 1), "GC sửa phôi Kho gửi: như hàng mới (mặc định)");
-            Ok(db.HandoverRepairResults.List.Last().ToNC == null && db.HandoverRepairResults.List.Last().SourceCell == HandoverCell.Sua, "Kết quả sửa ô Hàng sửa, NC làm tiếp = như hàng mới");
+            // [TH23-KHO-NHO 2026-12-11] ĐÁP ÁN ĐỔI 11/12 theo khách (mockup TH2 23/11 + PH1112_TH2 "đúng"): Kho TỰ phát hiện, nhờ Gia công sửa → đạt giữ ô Tồn hàng lỗi
+            //   đã xử lý của Gia công (dấu @XONG) rồi giao về Kho — không vào Chưa làm Gia công ("như hàng mới" — trước), không làm lại NC.
+            await Save(db, Req("GC", Gc, HandoverForm.Loi, "TONSUA", HandoverForm.ASua, caseId: vk.NgCaseId, pass: 1, ncNext: "NC2", ncReason: "xx x"), "Phôi Kho gửi sửa: làm tiếp NC2 → bị chặn (đáp án đổi 11/12: hàng sửa đạt về Kho, không vào NC)", false, "trả về Kho");
+            await Save(db, Req("GC", Gc, HandoverForm.Loi, "TONSUA", HandoverForm.ASua, caseId: vk.NgCaseId, pass: 1), "GC sửa phôi Kho gửi: mặc định → giữ chờ trả Kho (đáp án đổi 11/12)");
+            Ok(db.HandoverRepairResults.List.Last().ToNC == HandoverLedgerService.RepXong && db.HandoverRepairResults.List.Last().SourceCell == HandoverCell.Sua,
+               "[TH23-KHO-NHO] Kết quả sửa ô Hàng sửa, dấu @XONG (đáp án đổi 11/12 — trước: NC làm tiếp = như hàng mới)", db.HandoverRepairResults.List.Last().ToNC);
+            var rk = await Row(db);
+            Ok(rk.Cases[vk.NgCaseId].HeldAt("GC", HandoverCell.Xl) == 1 && HandoverForm.SuaGive(rk, "GC", rk.Cases[vk.NgCaseId]) is { Dest: "KHO", Cell: HandoverCell.Xl },
+               "[TH23-KHO-NHO] Gia công giữ 1 hàng đã sửa chờ trả Kho; ô \"Sửa đạt → giao đến\" = Kho, ô Hàng lỗi đã xử lý", rk.Cases[vk.NgCaseId].HeldAt("GC", HandoverCell.Xl).ToString());
         }
 
         Console.WriteLine("[F22] [SUA-OFF-LUI] Workflow OFF: đích hàng sửa đạt là dấu nhưng form vẫn cho chọn làm lại NC (như cũ); mặc định = không làm lại NC (rà độc lập Gói 15 T2)");

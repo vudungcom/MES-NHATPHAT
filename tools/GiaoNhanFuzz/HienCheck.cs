@@ -21,11 +21,17 @@ public static class HienCheck
             {
                 if (g.HienNhanLoiXl < 0 || g.HienGiaoLoiXl < 0 || g.HienGiaoSua < 0 || g.HienGiaoLoi < 0)
                     bad.Add($"{g.Code}: ô hiện âm (nx {g.HienNhanLoiXl} · gx {g.HienGiaoLoiXl} · gs {g.HienGiaoSua} · gl {g.HienGiaoLoi})");
+                // [TH23-KN 2026-12-11] + các ô hiện mới (lỗi lúc nhận không nhận / tự sửa / sửa giúp → Hàng mới)
+                if (g.HienNhanMoi < 0 || g.HienNhanLoi < 0 || g.HienNhanSua < 0 || g.HienGiaoMoi < 0 || g.HienNhanLamHo < 0 || g.HienGiaoLamHo < 0)
+                    bad.Add($"{g.Code}: ô hiện âm (nm {g.HienNhanMoi} · nl {g.HienNhanLoi} · ns {g.HienNhanSua} · gm {g.HienGiaoMoi} · nh {g.HienNhanLamHo} · gh {g.HienGiaoLamHo})");
                 var tuGiu = g.XlTuS + g.XlTuL - g.XlTuGS - g.XlTuGL;
                 if (tuGiu > Math.Max(0, g.XlGiu))
                     bad.Add($"{g.Code}: phần mình sửa còn giữ {tuGiu} > Tồn hàng lỗi đã xử lý {g.XlGiu}");
             }
-            foreach (var (k, v) in new (string, decimal)[] { ("NhanLoiXl", g.HienNhanLoiXl), ("GiaoSua", g.HienGiaoSua), ("GiaoLoi", g.HienGiaoLoi),
+            if (g.KnNhanTong != g.KnGiaoTong)   // [TH23-KN] mỗi khoản hiển thị cân trong nhóm
+                bad.Add($"{g.Code}: phần hiển thị lỗi lúc nhận lệch Nhận {g.KnNhanTong} ≠ Giao {g.KnGiaoTong}");
+            foreach (var (k, v) in new (string, decimal)[] { ("NhanMoi", g.HienNhanMoi), ("NhanLoi", g.HienNhanLoi), ("NhanSua", g.HienNhanSua), ("GiaoMoi", g.HienGiaoMoi),   // [TH23-KN] + 4 ô
+                                                              ("NhanLoiXl", g.HienNhanLoiXl), ("GiaoSua", g.HienGiaoSua), ("GiaoLoi", g.HienGiaoLoi),
                                                               ("GiaoLoiXl", g.HienGiaoLoiXl), ("NhanTong", g.HienNhanTong), ("GiaoTong", g.HienGiaoTong) })
             {
                 if (!g.Explains.TryGetValue(k, out var e)) { bad.Add($"{g.Code}: thiếu diễn giải {k}"); continue; }

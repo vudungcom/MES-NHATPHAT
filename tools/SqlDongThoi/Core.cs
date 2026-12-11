@@ -303,12 +303,15 @@ public static class Core
                 long rep6;
                 await using (var w = new Who())
                 {
+                    // [TH23-KN 2026-12-11] S6 dựng dữ liệu KIỂU CŨ (NG lúc nhận → phiếu trả tự lập, Kho nhận lại) — bản mới không lập phiếu trả: bật công tắc chỉ bộ kiểm dùng
+                    HandoverService.TuLapPhieuTraNg = true;
                     var g = await w.Gn.IssueByCellAsync(p6.Id, "KHO", "GC", 20, _admin, "MOI", false, "MOI", null, "NC01", "T1 S6");
                     var tx = await w.Db.HandoverTransactions.AsNoTracking().Where(t => t.KhPlanDetailId == p6.Id && t.SourceReceiveId == null).OrderByDescending(t => t.HandoverTxId).Select(t => t.HandoverTxId).FirstAsync();
                     var r = await w.Gn.ReceiveAsync(tx, 16, 4, null, _admin, null, null, null, cat);   // 4 phôi lỗi lúc nhận → phiếu trả tự lập
                     w.Db.ChangeTracker.Clear();
                     var back = await w.Db.HandoverTransactions.AsNoTracking().Where(t => t.KhPlanDetailId == p6.Id && t.SourceReceiveId != null).Select(t => new { t.HandoverTxId, t.NgCaseId }).FirstAsync();
                     var rb = await w.Gn.ReceiveAsync(back.HandoverTxId, 0, 4, null, _admin);   // Kho nhận lại 4 vào ô Hàng lỗi
+                    HandoverService.TuLapPhieuTraNg = false;   // [TH23-KN] trả công tắc
                     // [N17-KCS-BO 2026-11-23] S6 thử KCS xác nhận chứng từ KIỂU CŨ (ghi trước bản N17, đạt chờ KCS) — chứng từ mới không còn bước KCS (S6b)
                     HandoverService.TuXacNhanSuaDat = false;
                     (bool Ok, string Error) k;
@@ -343,12 +346,14 @@ public static class Core
                 long vu6b;
                 await using (var w = new Who())
                 {
+                    HandoverService.TuLapPhieuTraNg = true;   // [TH23-KN 2026-12-11] S6b dựng dữ liệu kiểu cũ (phiếu trả tự lập) — như S6
                     var g = await w.Gn.IssueByCellAsync(p6b.Id, "KHO", "GC", 20, _admin, "MOI", false, "MOI", null, "NC01", "T1 S6b");
                     var tx = await w.Db.HandoverTransactions.AsNoTracking().Where(t => t.KhPlanDetailId == p6b.Id && t.SourceReceiveId == null).OrderByDescending(t => t.HandoverTxId).Select(t => t.HandoverTxId).FirstAsync();
                     var r = await w.Gn.ReceiveAsync(tx, 16, 4, null, _admin, null, null, null, cat6b);
                     w.Db.ChangeTracker.Clear();
                     var back = await w.Db.HandoverTransactions.AsNoTracking().Where(t => t.KhPlanDetailId == p6b.Id && t.SourceReceiveId != null).Select(t => new { t.HandoverTxId, t.NgCaseId }).FirstAsync();
                     var rb = await w.Gn.ReceiveAsync(back.HandoverTxId, 0, 4, null, _admin);
+                    HandoverService.TuLapPhieuTraNg = false;   // [TH23-KN] trả công tắc
                     if (!g.Ok || !r.Ok || !rb.Ok || back.NgCaseId == null) throw new Exception($"S6b chuẩn bị lỗi: {g.Error} | {r.Error} | {rb.Error}");
                     vu6b = back.NgCaseId.Value;
                 }

@@ -193,6 +193,7 @@ namespace MES.Web.Services
             "GIAO"  => "Giao",
             "NHAN"  => h.TraVe ? "Nhận lại (sửa chưa đạt trả về)" : "Nhận",   // [N18-TRAVE]
             "TRA"   => "NG lúc nhận, trả bên giao",
+            "KN"    => "Lỗi lúc nhận — bên nhận không nhận, ở lại bên giao",   // [TH23-KN 2026-12-11]
             "HUY"   => "Huỷ",
             "KHACH" => "Trả khách",
             "SUA"   => "Kết quả sửa",     // [GC-SUA-TAI-CHO] nhóm sửa tại chỗ ghi đạt (chờ KCS) / không đạt
@@ -294,7 +295,9 @@ namespace MES.Web.Services
                 {
                     if (autoBySrc.ContainsKey(r.Id)) transit += r.Ng;
                 }
-                string AutoNote(InRecv r) => autoBySrc.TryGetValue(r.Id, out var b) ? $" → phiếu trả #{b.Id}" : " → trả ngay";
+                string AutoNote(InRecv r, string? cell = null) => autoBySrc.TryGetValue(r.Id, out var b) ? $" → phiếu trả #{b.Id}"
+                    : HandoverLedgerService.IsKn(r, false, cell) ? " — không nhận, ở lại ô Hàng lỗi bên giao"   // [TH23-KN rà độc lập 11/12 Thấp 3] lần nhận kiểu mới: không có phiếu trả (chỉ chữ; cùng điều kiện sổ)
+                    : " → trả ngay";
 
                 switch (st.Kind)
                 {
@@ -465,21 +468,21 @@ namespace MES.Web.Services
                             {   // [SUA-XL-GIU] nhóm đứng trước nơi phát hiện: giữ ở Tồn hàng lỗi đã xử lý (vụ chưa xong)
                                 var e = New("NHAN_XL", t.To, t.From, all, doc, r.Id,
                                     $"{GL(t.To)} nhận {r.Ok:0.##} hàng đã sửa vào Tồn hàng lỗi đã xử lý (chờ trả nơi phát hiện) · từ {GL(t.From)}"
-                                    + (r.Ng > 0 ? $" · {r.Ng:0.##} vẫn lỗi{AutoNote(r)}" : ""));
+                                    + (r.Ng > 0 ? $" · {r.Ng:0.##} vẫn lỗi{AutoNote(r, cell)}" : ""));
                                 e.Who = who; e.Reason = r.Ng > 0 ? r.NgReason : null;
                             }
                             else if (IsLoiCell(cell))
                             {
                                 var e = New("NHAN_LOI", t.To, t.From, all, doc, r.Id,
                                     $"{GL(t.To)} nhận {all:0.##} vào ô {HandoverCell.Label(cell)} · từ {GL(t.From)}"
-                                    + (r.Ng > 0 && cell != HandoverCell.Loi ? $" · {r.Ng:0.##} không nhận{AutoNote(r)}" : ""));
+                                    + (r.Ng > 0 && cell != HandoverCell.Loi ? $" · {r.Ng:0.##} không nhận{AutoNote(r, cell)}" : ""));
                                 e.Who = who; e.Reason = r.Ng > 0 ? r.NgReason : null;
                             }
                             else
                             {
                                 var e = New("VE_SX", t.To, t.From, r.Ok, doc, r.Id,
                                     $"{GL(t.To)} nhận {r.Ok:0.##} vào ô {HandoverCell.Label(cell)} (đã OK, làm tiếp) · từ {GL(t.From)}"
-                                    + (r.Ng > 0 ? $" · {r.Ng:0.##} vẫn lỗi{AutoNote(r)}" : ""));
+                                    + (r.Ng > 0 ? $" · {r.Ng:0.##} vẫn lỗi{AutoNote(r, cell)}" : ""));
                                 e.Who = who; e.VeSx = r.Ok; e.Reason = r.Ng > 0 ? r.NgReason : null;
                                 e.Code = r.ToNC ?? t.ToNC;   // [NHAN-DOI-O-NC] rà độc lập vòng 2: NC hàng đã xử lý vào (lần nhận đổi ô) — chỉ hiển thị
                             }
@@ -496,7 +499,7 @@ namespace MES.Web.Services
                         else if (r.Ng > 0)
                         {
                             var e = New("NHAN_NG", t.To, t.From, r.Ng, doc, r.Id,
-                                $"{GL(t.To)} nhận phiếu #{t.Id} từ {GL(t.From)}, đếm thấy {r.Ng:0.##} lỗi (nhận đạt {r.Ok:0.##}){AutoNote(r)}");
+                                $"{GL(t.To)} nhận phiếu #{t.Id} từ {GL(t.From)}, đếm thấy {r.Ng:0.##} lỗi (nhận đạt {r.Ok:0.##}){AutoNote(r, cell)}");
                             e.Who = who; e.PhatSinh = r.Ng; e.DetectedAt = t.To; e.CausedBy = t.From; e.Reason = r.NgReason; e.Code = r.ToNC ?? t.ToNC;   // [NHAN-DOI-O-NC] NC của lần nhận nếu có
                             NgBackTransit(r);
                         }

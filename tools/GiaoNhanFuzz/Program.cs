@@ -19,6 +19,9 @@ WtsSaveService.SinhVuWts = !(args.Length > 0 && args[0] == "n21");
 // [WTS-1NGUON 2026-11-26] kịch bản CŨ dựng Part Master bằng mã tự đặt (K1, B1, 3T…) chưa khai ở WTS tiêu chuẩn → tắt kiểm mã CV Part Master;
 //   kịch bản w1n + lượt ngẫu nhiên (ChuoiHelp tự khai mã) chạy luật mới.
 PartStepGuard.KiemMaWts = args.Length > 0 && args[0] == "w1n";
+// [TH23-KN 2026-12-11] Kịch bản CŨ dựng lần nhận có NG kiểu cũ (tự lập phiếu trả — bản trước 11/12) bằng hàm thật — kiểm chứng từ cũ giữ nghĩa cũ;
+//   kịch bản th23 + lượt ngẫu nhiên chạy luật mới (lượt ngẫu nhiên trộn kiểu cũ theo KNCU, mặc định 0.3 — đặt ở thao tác nhận).
+HandoverService.TuLapPhieuTraNg = args.Length > 0 && !int.TryParse(args[0], out _) && args[0] != "th23" && args[0] != "nang";
 if (args.Length > 0 && args[0] == "scen") { await Scen.Run(); return 0; }
 if (args.Length > 0 && args[0] == "kh") { return await KhScen.Run(); }
 if (args.Length > 0 && args[0] == "a1") { return await A1Scen.Run(); }
@@ -26,6 +29,7 @@ if (args.Length > 0 && args[0] == "a2") { return await A2Scen.Run(); }   // [A2-
 if (args.Length > 0 && args[0] == "bench") { await Bench.Run(); return 0; }
 if (args.Length > 0 && args[0] == "sua") { return await SuaScen.Run(); }   // [GC-SUA-TAI-CHO] Kết quả sửa + KCS xác nhận
 if (args.Length > 0 && args[0] == "n23") { return await SuaScen.RunN23(); }
+if (args.Length > 0 && args[0] == "th23") { return await SuaScen.RunTh23(); }   // [TH23-SCEN 2026-12-11] lỗi lúc nhận ở lại bên giao + sửa giúp chiếc chưa từng nhận + Kho tự phát hiện nhờ sửa (khách 11/12 PH1112_TH3 / TH2). Nguồn: KHÁCH 11/12; HÙNG 11/12 14:30
 if (args.Length > 0 && args[0] == "xltu") { return await SuaScen.RunXlTu(); }   // [XLTU-SCEN 2026-12-11] hàng mình sửa đạt giao về nơi báo lỗi: bảng không hiện qua ô Hàng lỗi đã xử lý của mình ([XL-TU-SUA-HIEN]). Nguồn: KHÁCH 11/12; HÙNG 11/12 13:46
 if (args.Length > 0 && args[0] == "n19") { return await SuaScen.RunN19(); }   // [N19-SCEN 2026-11-26] phôi khách gửi bù theo mã vụ Cách A (G-F)
 if (args.Length > 0 && args[0] == "n22") { return await SuaScen.RunN22(); }   // [N22-SCEN 2026-11-25] Sửa phiếu / Sửa lần nhận / Đổi loại lỗi (G-B)
@@ -63,6 +67,8 @@ if (args.Length > 0 && args[0] == "nang") { return await Nang.Run(args); }   // 
 WtsSaveService.SinhVuWts = false;
 PartStepGuard.KiemMaWts = true;   // [WTS-1NGUON] lượt ngẫu nhiên: luật mới (ChuoiHelp.WtsCodes khai mã trước khi dựng Part)
 double ngwCu = double.TryParse(Environment.GetEnvironmentVariable("NGWCU"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ngwCuV) ? ngwCuV : 0.3;
+// [TH23-KN 2026-12-11] lượt ngẫu nhiên: phần lần nhận dựng kiểu cũ (tự lập phiếu trả — như dữ liệu trước 11/12), mặc định 0.3; rút bằng Random RIÊNG → dãy thao tác seed cũ không đổi
+double knCu = double.TryParse(Environment.GetEnvironmentVariable("KNCU"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var knCuV) ? knCuV : 0.3;
 var poCount = args.Length > 0 ? int.Parse(args[0]) : 200;
 var opsPerPo = args.Length > 1 ? int.Parse(args[1]) : 120;
 var seed0 = args.Length > 2 ? int.Parse(args[2]) : 1;
@@ -495,6 +501,10 @@ for (int po = startPo; po < startPo + poCount; po++)
                         if (earR.Any() && rnd.NextDouble() < 0.2) { pickNc = earR[rnd.Next(earR.Count)]; ncWhyR = "lam lai nc truoc"; Inc("recv.nc.truoc"); }
                     }
                     desc = $"recv #{t.HandoverTxId} {t.FromGroupCode}->{t.ToGroupCode} cell={cell}{(pickCell != null ? "(đổi)" : "")} ok={okq} ng={ng} rem={rem} cat={rcat} carry={carryR}" + (ncApp ? $" nc={pickNc ?? defR ?? "mới"}" : "");
+                    HandoverService.TuLapPhieuTraNg = new Random(seed0 * 7919 + po * 131 + op).NextDouble() < knCu;   // [TH23-KN] kiểu cũ (phiếu trả tự lập) hay luật mới
+                    bool knR = !HandoverService.TuLapPhieuTraNg && ng > 0 && cell is not (HandoverCell.Loi or HandoverCell.Sua) && t.SourceReceiveId == null;
+                    if (knR) desc += " KN";
+                    var nTxR = db.HandoverTransactions.List.Count;
                     var r = await svc.ReceiveAsync(t.HandoverTxId, cell == HandoverCell.Loi ? 0 : okq, cell == HandoverCell.Sua ? 0 : ng, null, Uid(t.ToGroupCode),
                         null, pickCell, pickCell != null ? "doi o" : null, rcat, pickNc, ncWhyR);
                     ok = r.Ok; if (!ok) { Inc("rej.recv"); desc += " ERR " + r.Error; }
@@ -523,6 +533,29 @@ for (int po = startPo; po < startPo + poCount; po++)
                     {   // [LAMHO-NHO-SUA 2026-11-08] đáp án: nhận vụ làm hộ vào ô Hàng sửa nhóm khác Gia công → phải chặn
                         Inc(ok ? "lamho.nhosua.recv.LOT" : "lamho.nhosua.recv.chan");
                         if (ok) fails.Add($"[LAMHO-NHO-SUA nhận vụ làm hộ vào ô Hàng sửa nhóm khác không bị chặn] PO{po} op{op} {desc}");
+                    }
+                    if (ok && ng > 0 && cell is not (HandoverCell.Loi or HandoverCell.Sua) && t.SourceReceiveId == null)
+                    {   // [TH23-KN 2026-12-11] đáp án độc lập (đọc bảng + sổ trước): luật mới — không lập phiếu trả, chiếc lỗi ở lại ô Hàng lỗi bên giao, bảng không cộng chiếc đó;
+                        //   kiểu cũ (dữ liệu trước 11/12) — có đúng 1 phiếu trả tự lập
+                        checks++;
+                        var aK = (await led.GetLedgerForDetailAsync(1))!; var sG = t.FromGroupCode; var rG = t.ToGroupCode;
+                        var rcvK = db.HandoverReceives.List.Last();
+                        int nBack = db.HandoverTransactions.List.Count(x => x.SourceReceiveId == rcvK.ReceiveId && !x.IsVoided);
+                        if (knR)
+                        {
+                            Inc("kn.recv");
+                            bool tp = sG == "PKG" && rG == "KHO" && (tfc ?? HandoverCell.Moi) == HandoverCell.Moi && cell == HandoverCell.Moi;   // thành phẩm: Kho không ghi ô của mình
+                            var bad = new List<string>();
+                            if (nBack != 0 || db.HandoverTransactions.List.Count != nTxR) bad.Add($"lập thêm phiếu ({nBack} phiếu trả)");
+                            if (aK.G(sG).LoiGiu != row.G(sG).LoiGiu + ng) bad.Add($"{sG} Tồn hàng lỗi {row.G(sG).LoiGiu}→{aK.G(sG).LoiGiu} (≠ +{ng})");
+                            bool tvK = HandoverCell.IsTraVe(t.ToCell);   // phiếu tự trả "Sửa chưa đạt" (OFF đổi ô): bên giao giữ như sổ (N18 đã trừ ở Nhận · Hàng lỗi)
+                            if (!tvK && aK.G(sG).HienNhanLoi != row.G(sG).HienNhanLoi) bad.Add($"{sG} Nhận · Hàng lỗi hiện {row.G(sG).HienNhanLoi}→{aK.G(sG).HienNhanLoi} (phải giữ)");
+                            if (!tvK && aK.G(sG).HienGiaoTong != row.G(sG).HienGiaoTong - ng) bad.Add($"{sG} Tổng Giao hiện {row.G(sG).HienGiaoTong}→{aK.G(sG).HienGiaoTong} (≠ −{ng})");
+                            if (!tp && aK.G(rG).HienNhanTong != row.G(rG).HienNhanTong + okq) bad.Add($"{rG} Tổng Nhận hiện {row.G(rG).HienNhanTong}→{aK.G(rG).HienNhanTong} (≠ +{okq})");
+                            if (!tp && aK.G(rG).HienGiaoLoi != row.G(rG).HienGiaoLoi) bad.Add($"{rG} Giao · Hàng lỗi hiện {row.G(rG).HienGiaoLoi}→{aK.G(rG).HienGiaoLoi} (phải giữ)");
+                            if (bad.Any()) fails.Add($"[TH23-KN lỗi lúc nhận ở lại bên giao sai] PO{po} op{op} {desc}: {string.Join("; ", bad)}");
+                        }
+                        else if (HandoverService.TuLapPhieuTraNg && nBack != 1) fails.Add($"[TH23-KN kiểu cũ thiếu phiếu trả tự lập] PO{po} op{op} {desc}");
                     }
                     if (ok && needCat && rcat == null) fails.Add($"[Nhận sinh vụ không có loại lỗi] PO{po} op{op} {desc}");
                     if (!ok && !needCat && r.Error == NgCaseService.MsgPickCategory) fails.Add($"[Nhận phiếu mang vụ bị bắt chọn lỗi] PO{po} op{op} {desc}");
@@ -1532,7 +1565,8 @@ for (int po = startPo; po < startPo + poCount; po++)
                     static int PI(string? x) => x switch { "GC" => 1, "HTSP" => 2, "KCS" => 3, "PKG" => 4, _ => -1 };
                     bool lhK = LamHoVuDoc(db, cs) || !string.IsNullOrEmpty(cs.HelpFromNc);
                     var tgt = FormHelp.ExpectRepairTarget(db, 1, cs.Id, g, lhK);
-                    bool giu = tgt == "@XONG" && vc.DetectGroupCode != g && PI(vc.DetectGroupCode) > 0 && (PI(g) > 0 || g == "KHO");
+                    bool giu = tgt == "@XONG" && vc.DetectGroupCode != g && (PI(vc.DetectGroupCode) > 0 && (PI(g) > 0 || g == "KHO")
+                                || vc.DetectGroupCode == "KHO" && PI(g) > 0);   // [TH23-KHO-NHO 2026-12-11] + Kho tự phát hiện, bộ phận sản xuất sửa giúp: giữ ô XL rồi trả Kho. Nguồn: KHÁCH PH1112_TH2; HÙNG 11/12 14:30.
                     bool khoMoi = !giu && g == "KHO";
                     bool over = rnd.NextDouble() < 0.06;
                     int n = over ? (int)held + 1 : rnd.Next(1, (int)held + 1);
@@ -2038,7 +2072,10 @@ for (int po = startPo; po < startPo + poCount; po++)
                     bool over = nOk + nNg > tx.QtyIssued - others;
                     var grpIds = grp.Select(x => (long?)x.ReceiveId).ToHashSet();
                     var backsB = db.HandoverTransactions.List.Where(x => !x.IsVoided && grpIds.Contains(x.SourceReceiveId)).ToList();
-                    decimal keptNg = grp.Where(x => x.QtyNg > 0).Sum(x => backsB.FirstOrDefault(b => b.SourceReceiveId == x.ReceiveId) is { } b
+                    HandoverService.TuLapPhieuTraNg = false;   // [TH23-KN] sửa lần nhận chạy như phần mềm
+                    bool knG = eff != HandoverCell.Loi && eff != HandoverCell.Sua && backsB.Count == 0 && at0 >= HandoverLedgerService.KnFrom;   // [TH23-KN] nhóm lần nhận kiểu mới: không phiếu trả, giảm NG tự do (K5 chặn nếu bên giao đã xử lý)
+                    if (knG) desc += " KN";
+                    decimal keptNg = knG ? 0m : grp.Where(x => x.QtyNg > 0).Sum(x => backsB.FirstOrDefault(b => b.SourceReceiveId == x.ReceiveId) is { } b
                                         ? (b.Receives.Any(z => !z.IsVoided) || (b.QtyClosed ?? 0) > 0 ? x.QtyNg : 0m) : x.QtyNg);
                     bool belowKept = eff != HandoverCell.Loi && eff != HandoverCell.Sua && nNg < g0 && nNg < keptNg;
                     bool same = nOk == o0 && nNg == g0;
@@ -2069,7 +2106,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                         var backs = db.HandoverTransactions.List.Where(x => !x.IsVoided && act.Select(a => (long?)a.ReceiveId).Contains(x.SourceReceiveId)).ToList();
                         if (act.Sum(x => x.QtyOk) != nOk || act.Sum(x => x.QtyNg) != nNg || grp.Any(x => !x.IsVoided) || act.Any(x => x.ReceivedAt != at0)
                             || act.Any(a => backs.Count(b => b.SourceReceiveId == a.ReceiveId) > 1)
-                            || (eff != HandoverCell.Loi && eff != HandoverCell.Sua && backs.Sum(b => b.QtyIssued + (b.QtyClosed ?? 0)) != nNg))
+                            || (eff != HandoverCell.Loi && eff != HandoverCell.Sua && backs.Sum(b => b.QtyIssued + (b.QtyClosed ?? 0)) != (knG ? 0 : nNg)))   // [TH23-KN] kiểu mới: không phiếu trả
                             fails.Add($"[N22 Sửa lần nhận ghi sai chứng từ] PO{po} op{op} {desc} → {string.Join(",", act.Select(a => $"#{a.ReceiveId}:{a.QtyOk}+{a.QtyNg}"))} trả {string.Join(",", backs.Select(b => $"#{b.HandoverTxId}:{b.QtyIssued}"))}");
                         if (used && !res.Error.Contains("Workflow OFF")) fails.Add($"[N22 Sửa lần nhận OFF thiếu cảnh báo] PO{po} op{op} {desc}");
                         // [rà độc lập T4] cùng vụ; NG tăng → phiếu trả cũ còn nguyên (không huỷ, số giữ)
@@ -2726,7 +2763,8 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
         if (cell == HandoverCell.Loi || r.Transaction.SourceReceiveId != null) continue;
         checks++;
         var n = db.HandoverTransactions.List.Count(t => !t.IsVoided && t.SourceReceiveId == r.ReceiveId);
-        if (n != 1) F("Thiếu phiếu trả tự lập", $"lần nhận #{r.ReceiveId} NG {r.QtyNg} có {n} phiếu trả");
+        // [TH23-KN 2026-12-11] đáp án đổi 11/12 theo khách: lần nhận kiểu mới không có phiếu trả (chiếc lỗi ở lại bên giao); kiểu cũ đúng 1 phiếu trả
+        if (n > 1 || (n == 0 && r.ReceivedAt < HandoverLedgerService.KnFrom)) F("Thiếu / thừa phiếu trả tự lập", $"lần nhận #{r.ReceiveId} NG {r.QtyNg} có {n} phiếu trả");
     }
 }
 

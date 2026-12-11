@@ -85,6 +85,14 @@ import os
 kq=d+'/Services/HandoverService.KetQuaSua.cs'
 if os.path.exists(kq) and 'TuXacNhanSuaDat' in open(kq).read():
     s=s.replace("app.UseStaticFiles();","if (Environment.GetEnvironmentVariable(\"HARNESS_KIEUCU\") == \"1\") MES.Web.Services.HandoverService.TuXacNhanSuaDat = false;   // [harness][N17-KCS-BO]\napp.UseStaticFiles();",1)
+# [TH23-KN 2026-12-11] Lỗi đếm lúc nhận kiểu mới không lập phiếu trả (HandoverService.TuLapPhieuTraNg=false). Dữ liệu seed + mọi driver cũ (drive_h10, drive_ktt T21…)
+#   viết cho kiểu phiếu trả tự lập → harness mặc định bật kiểu cũ (như SinhVuWts / KiemMaWts của bộ kiểm). HARNESS_KN=1: chạy kiểu mới; POST /harness/tulap?v=… đổi giữa chừng.
+#   Luật mới kiểm ở GiaoNhanFuzz th23 + nang. Chỉ khi nguồn có công tắc (bản cũ bỏ qua).
+hs=d+'/Services/HandoverService.cs'
+if os.path.exists(hs) and 'TuLapPhieuTraNg' in open(hs).read():
+    s=s.replace("        await HarnessSeed.RunAsync(db);   // [harness]","        MES.Web.Services.HandoverService.TuLapPhieuTraNg = true;   // [harness][TH23-KN] seed kiểu cũ\n        await HarnessSeed.RunAsync(db);   // [harness]\n        MES.Web.Services.HandoverService.TuLapPhieuTraNg = Environment.GetEnvironmentVariable(\"HARNESS_KN\") != \"1\";   // [harness][TH23-KN]",1)
+    s=s.replace("app.UseStaticFiles();","app.MapPost(\"/harness/tulap\", (bool v) => { MES.Web.Services.HandoverService.TuLapPhieuTraNg = v; return Results.Json(new { tulap = v }); });   // [harness][TH23-KN]\napp.UseStaticFiles();",1)
+    assert "TuLapPhieuTraNg = true" in s
 assert "HarnessSeed.RunAsync" in s and "/harness/dump" in s
 open(p,'w').write(s)
 p=d+'/appsettings.json'; s=open(p).read()

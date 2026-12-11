@@ -696,8 +696,14 @@ else
                                                     <label class="form-label form-label-sm fw-semibold text-danger">Loại lỗi phát hiện (DS Lỗi) *</label>
                                                     <NgCategoryPicker Categories="_ngCats" @bind-Value="_receiveCatId" Required="true" Placeholder="Chọn loại lỗi của hàng nhận về…" />
                                                 }
-                                                @* [GN-RECV-NG] mục 38 *@
-                                                <div class="small text-muted mt-1">Số NG này ghi ngay là Giao · Hàng lỗi của nhóm mình. Phần mềm tự lập phiếu trả về @HandoverLedgerService.GroupLabel(p.FromGroupCode); bên đó bấm Nhận thì mới vào Nhận · Hàng lỗi của họ (trong lúc chờ: Tồn của họ, chờ nhận).</div>
+                                                @* [TH23-KN 2026-12-11] khách 11/12 (TH3 cách 2) + mockup TH3 bước 2: bên nhận không nhận chiếc lỗi — ở lại ô Hàng lỗi bên giao, không lập phiếu trả (trước: [GN-RECV-NG] mục 38 tự lập phiếu trả) *@
+                                                <div class="row g-2 mt-1">
+                                                    <div class="col-6">
+                                                        <label class="form-label form-label-sm mb-1">Nơi làm lỗi</label>
+                                                        <select class="form-select form-select-sm" disabled><option selected>@KnNoiLamLoi(p)</option></select>
+                                                    </div>
+                                                </div>
+                                                <div class="small mt-1 p-2 rounded" style="background:#fff3cd;color:#523e02">@_receiveQtyNg.ToString("0.##") chiếc lỗi <strong>ở lại ô Hàng lỗi của @HandoverLedgerService.GroupLabel(p.FromGroupCode)</strong>@(RecvCarry(p) ? " (cùng mã vụ của phiếu)" : " (mã vụ mới)"). Không lập phiếu trả, @HandoverLedgerService.GroupLabel(p.FromGroupCode) <strong>không phải bấm Nhận</strong>. Nhóm mình chỉ tính nhận số đạt.</div>
                                             </div>
                                         }
                                         <div class="mb-2">
@@ -973,6 +979,10 @@ else
                                             <td class="text-end text-danger fw-semibold">@(rr.Ng > 0 ? rr.Ng.ToString("0.##") : "—")</td>
                                             <td class="text-danger small">
                                                 @(r.NgReason ?? "—") @CaseChip(r.NgCaseId)   @* [VULOI] *@
+                                                @if (KnRecvNote(tx, rr) is { Length: > 0 } knNote)
+                                                {
+                                                    <div class="text-muted">@knNote</div>   @* [TH23-KN 2026-12-11] *@
+                                                }
                                                 @if (EditedNote(rr) != "")
                                                 {
                                                     <div class="text-warning-emphasis" title="@r.Notes">@EditedNote(rr)</div>   @* [N22-SUA] *@
@@ -1225,14 +1235,14 @@ else
 
     static readonly List<ColDef> ExcelCols = new()
     {
-        new("NhanMoi",   "Hàng Mới",          "Nhận", "Phiếu Hàng mới đã nhận (Kho: phôi nhận thực tế)", "", g => g.NhanMoi, ""),
-        new("NhanLoi",   "Hàng lỗi",          "Nhận", "Hàng lỗi công đoạn trước bị trả về (lỗi do mình / phôi lỗi về Kho)", "", g => g.NhanLoi, ""),
-        new("NhanSua",   "Hàng Sửa",          "Nhận", "Hàng nhóm khác gửi nhờ sửa — không tính vào số sản xuất", "", g => g.NhanSua, ""),
+        new("NhanMoi",   "Hàng Mới",          "Nhận", "Phiếu Hàng mới đã nhận (Kho: phôi nhận thực tế) — không tính chiếc lỗi không nhận lúc nhận", "", g => g.HienNhanMoi, ""),   // [TH23-KN 2026-12-11] số hiển thị
+        new("NhanLoi",   "Hàng lỗi",          "Nhận", "Hàng lỗi công đoạn trước bị trả về (lỗi do mình / phôi lỗi về Kho) — chiếc bên nhận không nhận lúc nhận không tính ở đây", "", g => g.HienNhanLoi, ""),   // [TH23-KN] số hiển thị
+        new("NhanSua",   "Hàng Sửa",          "Nhận", "Hàng nhóm khác gửi nhờ sửa — không tính vào số sản xuất", "", g => g.HienNhanSua, ""),   // [TH23-KN] số hiển thị (chiếc sửa giúp chưa từng nhận, đạt → Hàng mới)
         new("NhanLoiXl", "Hàng lỗi đã xử lý", "Nhận", "Hàng sửa xong trả về nơi phát hiện — SP đã OK, nhập WTS tiếp được", "", g => g.HienNhanLoiXl, ""),   // [XL-TU-SUA-HIEN 2026-12-11] số hiển thị (hàng mình sửa đạt không hiện lại ở đây)
         // [N18-TRAVE 2026-11-25] Cách Y (khách 23/11 mockup TH6, TH7): chiếc lỗi cũ quay về nơi làm lỗi sau khi bên sửa ghi "Sửa chưa đạt" — đếm ở cột riêng,
         //   không vào Nhận · Hàng lỗi (không tính thêm 1 lỗi); hàng nằm ở Tồn hàng lỗi, tính vào Tồn. Cột luôn hiện (cột ẩn / hiện theo PO làm lệch tiêu đề bảng).
         new("NhanLoiVe", "Hàng sửa trả về chưa đạt", "Nhận", "Chiếc lỗi cũ quay về sau khi bên sửa ghi Sửa chưa đạt (phần mềm tự trả nơi làm lỗi) — nằm ở Tồn hàng lỗi, không tính là lỗi mới", "", g => g.NhanLoiVe, ""),
-        new("GiaoMoi",   "Hàng Mới",          "Giao", "Phiếu Hàng mới đã lập (tính cả phiếu chờ nhận)", "", g => g.GiaoMoi, ""),
+        new("GiaoMoi",   "Hàng Mới",          "Giao", "Phiếu Hàng mới đã lập (tính cả phiếu chờ nhận) — không tính chiếc bên nhận không nhận lúc nhận (lỗi, ở lại ô Hàng lỗi)", "", g => g.HienGiaoMoi, ""),   // [TH23-KN] số hiển thị
         new("GiaoLoi",   "Hàng lỗi",          "Giao", "Phân loại Hàng lỗi: trả nơi gây lỗi (có tích) · gửi nhờ sửa · tự sửa trả · huỷ · trả khách", "", g => g.HienGiaoLoi, ""), // [GN-PLH] mục 36 · [XL-TU-SUA-HIEN] số hiển thị
         new("GiaoSua",   "Hàng Sửa",          "Giao", "Sửa hộ xong, trả về nơi phát hiện", "", g => g.HienGiaoSua, ""),   // [XL-TU-SUA-HIEN] số hiển thị: phần đạt tính giao khi phiếu rời đi
         new("GiaoLoiXl", "Hàng lỗi đã xử lý", "Giao", "Hàng đã sửa đạt giao tiếp về nơi phát hiện lỗi — không ghi WTS số lượng", "", g => g.HienGiaoLoiXl, ""),   // [XL-TU-SUA-HIEN] số hiển thị   // [SUA-XL-GIU 2026-11-10] trước: cột luôn trống
@@ -1297,7 +1307,7 @@ else
                 <div class="d-flex gap-1 justify-content-center flex-wrap">
                     @if (g.NhanLamHo > 0 || g.GiaoLamHo > 0)
                     {
-                        <span class="badge bg-secondary gn-badge" title="Giao theo NC (máy loại trừ) — ngoài 8 ô Excel: nhận @g.NhanLamHo.ToString("0.##") · giao @g.GiaoLamHo.ToString("0.##") · tồn @g.LamHoGiu.ToString("0.##")">theo NC</span>
+                        <span class="badge bg-secondary gn-badge" title="Giao theo NC (máy loại trừ) — ngoài 8 ô Excel: nhận @g.HienNhanLamHo.ToString("0.##") · giao @g.HienGiaoLamHo.ToString("0.##") · tồn @g.LamHoGiu.ToString("0.##")">theo NC</span>
                     }
                     @if (g.PendingToIssue > 0)
                     {
@@ -1811,6 +1821,13 @@ else
     /// <summary>[VULOI] Phiếu chờ nhận có mang vụ không (phiếu trả tự lập, phiếu lấy từ ô Hàng lỗi / Hàng sửa). Bên nhận không chọn vụ.</summary>
     static bool RecvCarry(HandoverTxPending p)
         => p.IsAutoReturn || p.NgCaseId != null || HandoverCell.IssueCellOf(PendingPurpose(p), p.FromCell) is HandoverCell.Loi or HandoverCell.Sua;
+
+    /// <summary>[TH23-KN rà độc lập 11/12 Thấp 4] Ô "Nơi làm lỗi" (chỉ đọc) của form Nhận: phiếu mang vụ → nơi gây lỗi của vụ (chiếc lỗi vẫn thuộc vụ đó);
+    ///   phiếu Hàng mới → bên giao (mã vụ mới, nơi gây lỗi = bên giao). Chỉ chữ. Nguồn: CLAUDE (rà độc lập 11/12).</summary>
+    string KnNoiLamLoi(HandoverTxPending p)
+        => RecvCarry(p) && p.NgCaseId is long kid && _selectedRow != null && _selectedRow.Cases.TryGetValue(kid, out var kc) && !string.IsNullOrEmpty(kc.Cause)
+            ? HandoverNgSource.CauseLabel(kc.Cause) + " (theo mã vụ)"
+            : HandoverLedgerService.GroupLabel(p.FromGroupCode);
 
     /// <summary>[VULOI] Nhãn mã vụ nhỏ trong Lịch sử phiếu.</summary>
     // ── [LS-THOIGIAN 2026-11-12] Lịch sử phiếu xếp theo giờ (cũ → mới / mới → cũ) + lọc theo mã vụ — chỉ hiển thị. Nguồn: KHÁCH 12/11 (test giao nhận TH4, TH6); HÙNG 12/11 17:50 ──
@@ -2381,8 +2398,13 @@ else
     }
     static string OkLabelCss(bool loi) => loi ? "form-label form-label-sm fw-semibold text-muted" : "form-label form-label-sm fw-semibold";
     static string OkHint(bool loi, decimal max) => loi ? "Nhận vào ô Hàng lỗi — không có hàng đạt" : $"Tối đa: {max:0.##} chiếc";
-    static string NgLabel(bool loi) => loi ? "Hàng lỗi nhận" : "NG đếm thấy";
-    static string NgSub(bool loi, decimal max) => loi ? $"(tối đa {max:0.##})" : "(tự lập phiếu trả bên giao)";
+    /// <summary>[TH23-KN 2026-12-11] Lịch sử: lần nhận có lỗi không nhận (không phiếu trả tự lập, kiểu mới) — chữ "không nhận, ở lại ô Hàng lỗi bên giao". Chỉ hiển thị.</summary>
+    string KnRecvNote(HandoverLogItem tx, RecvRow rr)
+        => rr.Ng > 0 && !rr.First.IsVoided && rr.First.ReceivedAt >= HandoverLedgerService.KnFrom && (rr.First.ToCell ?? tx.ToCell) is not (HandoverCell.Loi or HandoverCell.Sua)
+           && !rr.Items.Any(i => _logItems.Any(x => !x.IsVoided && x.SourceReceiveId == i.ReceiveId))
+            ? $"không nhận {rr.Ng:0.##} chiếc lỗi — ở lại ô Hàng lỗi {HandoverLedgerService.GroupLabel(tx.FromGroupCode)} (không lập phiếu trả)" : "";
+    static string NgLabel(bool loi) => loi ? "Hàng lỗi nhận" : "Số lỗi (không nhận)";   // [TH23-KN 2026-12-11] mockup TH3 / PH1112_TH3 bước 2 — trước: "NG đếm thấy"
+    static string NgSub(bool loi, decimal max) => loi ? $"(tối đa {max:0.##})" : "(ở lại ô Hàng lỗi bên giao)";   // [TH23-KN] trước: "(tự lập phiếu trả bên giao)"
 
     /// <summary>[D6-LS-VIEC 2026-11-26] Lịch sử: phiếu "Trả nơi làm lỗi" của Gia công ghi NC phát hiện (mockup D6 "— lỗi công đoạn trước ở NC 1"). Chỉ hiển thị.</summary>
     static string LogNcLoi(HandoverLogItem tx, string lp)
@@ -2717,7 +2739,10 @@ else
             var r = rr?.First;
             var what = rr == null ? "" : $"lần nhận {r!.ReceivedAt:dd/MM HH:mm} (đạt {rr.Ok:0.##} / NG {rr.Ng:0.##})";
             return $"Huỷ {what} của phiếu #{tx.HandoverTxId}: phiếu về lại chờ {HandoverLedgerService.GroupLabel(tx.ToGroupCode)} nhận."
-                 + (rr != null && rr.Ng > 0 ? " Phiếu trả hàng lỗi tự lập từ lần nhận này huỷ theo" + string.Concat(rr.Items.Select(i => AutoBackRecvNote(i.ReceiveId))) + "." : "")   // [H10]
+                 + (rr != null && rr.Ng > 0 && rr.Items.Any(i => _logItems.Any(x => !x.IsVoided && x.SourceReceiveId == i.ReceiveId))
+                      ? " Phiếu trả hàng lỗi tự lập từ lần nhận này huỷ theo" + string.Concat(rr.Items.Select(i => AutoBackRecvNote(i.ReceiveId))) + "." : "")   // [H10]
+                 + (rr != null && rr.Ng > 0 && !rr.Items.Any(i => _logItems.Any(x => !x.IsVoided && x.SourceReceiveId == i.ReceiveId))
+                      ? $" {rr.Ng:0.##} chiếc lỗi không nhận (đang ở ô Hàng lỗi {HandoverLedgerService.GroupLabel(tx.FromGroupCode)}) bỏ theo — nếu {HandoverLedgerService.GroupLabel(tx.FromGroupCode)} đã xử lý chiếc đó thì phần mềm chặn (Workflow ON)." : "")   // [TH23-KN 2026-12-11] · rà độc lập 11/12 Trung 2: OFF không có K5
                  + " Nếu số đã nhận đã được nhập WTS / giao tiếp thì phần mềm chặn — xoá / sửa từ cuối ngược lên.";
         }
         if (_voidMode == "CLOSE")

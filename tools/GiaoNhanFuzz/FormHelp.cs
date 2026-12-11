@@ -235,6 +235,9 @@ public static class FormHelp
         //   trừ vụ sinh lúc bên nhận đếm NG khi nhận (chưa từng nhận — TH3) → như cũ (không dấu, đạt thành phôi còn). Trước: Kho luôn không dấu.
         //   [N23-KHO-SUA rà độc lập C1] trừ phôi lỗi Taro (PO NC đầu Taro — đọc snapshot KhoTaroPo; HTSP phát hiện, nơi gây lỗi Khách hàng) → như cũ
         if (g == "KHO") return di > 0 && c.OriginKind != NgOrigin.Nhan && !(c.DetectGroupCode == "HTSP" && c.CauseGroupCode == "KHACH" && KhoTaroPo(db, id)) ? "@XONG" : null;
+        // [TH23-KHO-NHO 2026-12-11] ĐÁP ÁN ĐỔI 11/12 theo khách (mockup TH2 + PH1112_TH2): Kho TỰ phát hiện (không phải NG / nhận ô Hàng lỗi lúc Kho nhận,
+        //   không phải lỗi bộ phận sản xuất), bộ phận sản xuất sửa giúp → "@XONG" (giữ ô Tồn hàng lỗi đã xử lý rồi giao về Kho). Trước: như cũ (Gia công: NC / như hàng mới).
+        if (c.DetectGroupCode == "KHO" && gi > 0 && c.OriginKind is not (NgOrigin.Nhan or NgOrigin.NhanLoi) && c.CauseGroupCode is not ("GC" or "HTSP" or "KCS" or "PKG")) return "@XONG";
         if (gi < 0 || di < 0) return legacy;
         if (g == "GC")
         {
@@ -281,7 +284,8 @@ public static class FormHelp
             var ok = db.HandoverRepairChecks.List.Where(c => c.HandoverRepairResultId == rp.HandoverRepairResultId && !c.IsVoided).Sum(c => c.QtyOk);
             var d = D(rp.NgCaseId);
             if (d == group) da += ok;
-            else if ((I(group) > 0 || group == "KHO") && I(d) > 0) giu += ok;   // [N23-KHO-SUA] + Kho sửa vụ bộ phận sản xuất phát hiện (dấu @XONG)   // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa đứng trước HOẶC sau nơi phát hiện đều giữ ô XL (trước: chỉ đứng trước)
+            else if ((I(group) > 0 || group == "KHO") && I(d) > 0) giu += ok;
+            else if (I(group) > 0 && d == "KHO") giu += ok;   // [TH23-KHO-NHO 2026-12-11] Kho tự phát hiện, bộ phận sản xuất sửa giúp: giữ ô XL rồi trả Kho   // [N23-KHO-SUA] + Kho sửa vụ bộ phận sản xuất phát hiện (dấu @XONG)   // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa đứng trước HOẶC sau nơi phát hiện đều giữ ô XL (trước: chỉ đứng trước)
         }
         foreach (var t in db.HandoverTransactions.List.Where(t => t.KhPlanDetailId == id && !t.IsVoided && t.FromCell == HandoverCell.Xl))
         {
@@ -309,6 +313,7 @@ public static class FormHelp
     {
         static int I(string? x) => x switch { "KHO" => 0 /* [N23-KHO-SUA] Kho đứng đầu chuỗi — đáp án đổi 25/11 */, "GC" => 1, "HTSP" => 2, "KCS" => 3, "PKG" => 4, _ => -1 };
         var d = db.NgCases.List.FirstOrDefault(x => x.NgCaseId == caseId)?.DetectGroupCode;
+        if (d == "KHO") return to == "KHO" && I(from) > 0;   // [TH23-KHO-NHO 2026-12-11] Kho tự phát hiện: hàng đã sửa chỉ trả về Kho
         if (I(from) > 0 && I(d) > 0 && I(from) > I(d)) return to == d;   // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa hộ đứng sau nơi phát hiện: chỉ trả ngược đúng nơi phát hiện
         return I(from) >= 0 && I(to) > I(from) && I(d) > 0 && I(to) <= I(d) && !(htspOnlyLamHo && to == "HTSP");   // [XL-HTSP-LAMHO] · [N23-KHO-SUA] I(from) ≥ 0
     }

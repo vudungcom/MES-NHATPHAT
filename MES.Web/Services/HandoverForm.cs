@@ -526,6 +526,12 @@ namespace MES.Web.Services
             if (group == "KHO")
                 return d > 0 && origin != NgOrigin.Nhan && !(detectGroup == "HTSP" && cause == "KHACH" && HandoverLedgerService.KhoTaroRun(row) != null)
                     ? HandoverLedgerService.RepXong : null;
+            // [TH23-KHO-NHO 2026-12-11] Kho TỰ phát hiện (phôi còn / báo lỗi ở Kho — không phải chiếc bên kia không nhận lúc giao, không phải lỗi bộ phận sản xuất),
+            //   nhờ bộ phận sản xuất sửa: đạt → giữ ô Tồn hàng lỗi đã xử lý của nhóm sửa (sổ RepairDest "GIU") rồi giao về Kho ô Hàng lỗi đã xử lý — Kho nhận = phôi còn.
+            //   Trước: không đích → chiếc sửa đạt nằm lại Chưa làm của nhóm sửa (PO 0003822957 VL000331 — HTSP tính như việc của mình). Chứng từ cũ không dấu giữ nghĩa cũ.
+            //   Nguồn: KHÁCH 23/11 (mockup TH2 "Sửa đạt → giao đến Kho") + 11/12 (PH1112_TH2 "đúng — lỗi phần mềm"); HÙNG 11/12 14:30 OK bản em hiểu ý 4.
+            if (detectGroup == "KHO" && x > 0 && origin is not (NgOrigin.Nhan or NgOrigin.NhanLoi) && cause is not ("GC" or "HTSP" or "KCS" or "PKG"))
+                return HandoverLedgerService.RepXong;
             if (x < 0 || d < 0) return null;   // Kho sửa / phát hiện ở Kho: như cũ
             if (group == "GC")
             {
@@ -578,6 +584,7 @@ namespace MES.Web.Services
         public static bool XlToOk(string from, string to, string? detectGroup, LedgerRow? row = null)
         {
             int f = from == "KHO" ? 0 : HandoverLedgerService.ProdIdx(from), t = HandoverLedgerService.ProdIdx(to), d = HandoverLedgerService.ProdIdx(detectGroup);   // [N23-KHO-SUA] Kho đứng đầu chuỗi (0)
+            if (detectGroup == "KHO") return to == "KHO" && f > 0;   // [TH23-KHO-NHO 2026-12-11] Kho tự phát hiện, bộ phận sản xuất sửa giúp: hàng đã sửa chỉ trả về Kho
             if (f > 0 && d > 0 && f > d) return t == d;   // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa hộ đứng sau nơi phát hiện: chỉ trả ngược đúng nơi phát hiện
             return f >= 0 && t > f && d > 0 && t <= d && !XlHtspLamHo(to, row);
         }
@@ -840,7 +847,10 @@ namespace MES.Web.Services
         ///   làm tiếp theo NC, vụ làm hộ, hàng cũ chưa mã vụ) — mockup TH3 bước 5 "Không lập phiếu".</summary>
         public static (string Dest, string Cell)? SuaGive(LedgerRow row, string group, LedgerCase? cs)
         {
-            if (cs == null || cs.Id <= 0 || cs.DetectGroup == null || cs.DetectGroup == group || HandoverLedgerService.ProdIdx(cs.DetectGroup) <= 0) return null;
+            if (cs == null || cs.Id <= 0 || cs.DetectGroup == null || cs.DetectGroup == group) return null;
+            if (HandoverLedgerService.ProdIdx(cs.DetectGroup) <= 0 && cs.DetectGroup != "KHO") return null;   // [TH23-KHO-NHO] + Kho là nơi báo lỗi (Kho tự phát hiện, nhờ sửa)
+            if (cs.DetectGroup == "KHO")   // [TH23-KHO-NHO] chỉ khi phần đạt giữ ô Tồn hàng lỗi đã xử lý (RepairTarget @XONG) — giao về Kho ô Hàng lỗi đã xử lý
+                return RepairTarget(row, cs.Id, group) == HandoverLedgerService.RepXong && HandoverLedgerService.ProdIdx(group) > 0 ? ("KHO", HandoverCell.Xl) : null;
             if (RepairTarget(row, cs.Id, group) == HandoverLedgerService.RepXong && (HandoverLedgerService.ProdIdx(group) > 0 || group == "KHO"))
                 return (cs.DetectGroup, HandoverCell.Xl);
             return group == "KHO" ? (cs.DetectGroup, HandoverCell.Moi) : null;

@@ -281,7 +281,11 @@ namespace MES.Web.Services
             var items = new List<(decimal Ok, decimal Ng, HandoverTransaction? Back, bool NewBack)>();
             var voidBacks = new List<HandoverTransaction>();
             bool withBack = eff != HandoverCell.Loi && eff != HandoverCell.Sua;
-            if (!withBack) items.Add((newOk, newNg, null, false));
+            // [TH23-KN 2026-12-11] lần nhận kiểu mới (không phiếu trả tự lập, giờ nhận ≥ mốc): chiếc lỗi không nhận ở lại ô Hàng lỗi bên giao — sửa lần nhận
+            //   không lập / nối phiếu trả, 1 dòng mới (giữ giờ nhận gốc → sổ vẫn đọc kiểu mới); tăng / giảm NG = thêm / bớt chiếc ở ô Hàng lỗi bên giao, K5 dưới
+            //   chặn nếu bên giao đã xử lý chiếc đó. Lần nhận có phiếu trả (bản trước) giữ như cũ. Nguồn: KHÁCH 11/12 (TH3 cách 2); HÙNG 11/12 14:30.
+            bool knGrp = withBack && backs.Count == 0 && at0 >= HandoverLedgerService.KnFrom && !TuLapPhieuTraNg;
+            if (!withBack || knGrp) items.Add((newOk, newNg, null, false));
             else
             {
                 var kept = new List<(decimal Ng, HandoverTransaction? Back)>();

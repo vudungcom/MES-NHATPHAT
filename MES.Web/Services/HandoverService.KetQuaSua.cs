@@ -157,6 +157,8 @@ namespace MES.Web.Services
             else if (HandoverLedgerService.IsRepMark(tgt))
             {
                 if (toNC == tgt) markOk = true;
+                else if (row.ApplyWorkflow && ngCaseId is long kq0 && row.Cases.TryGetValue(kq0, out var kqc) && kqc.DetectGroup == "KHO")   // [TH23-KHO-NHO 2026-12-11] chữ: Kho tự phát hiện, Gia công sửa giúp
+                    return (false, "Không làm lại NC: hàng Kho tự phát hiện lỗi, Gia công sửa giúp — sửa đạt giữ chờ trả về Kho (nơi báo lỗi, ô Hàng lỗi đã xử lý), không vào NC của Gia công." + (toNC == null ? "" : " Bỏ chọn NC làm tiếp."));   // [TH23-KHO-NHO rà độc lập 11/12 Thấp 7] chữ theo lựa chọn
                 else if (row.ApplyWorkflow)
                     return (false, HandoverForm.SuaKhongLuiMsg(tgt == HandoverLedgerService.RepOk ? "NC của chiếc lỗi (tính là đã xong NC đó)" : "Gia công đã làm xong (không làm lại NC)"));
             }

@@ -953,6 +953,10 @@ namespace MES.Web.Services
                                                         string? toNc = null, string? toNcReason = null)   // [NHAN-DOI-O-NC] NC nhận khi đổi ô vào Gia công (null = mặc định theo vụ, "@NEW" = như hàng mới)
             => RetryDeadlockAsync(() => ReceiveOnceAsync(handoverTxId, qtyOk, qtyNg, ngReason, receivedByUserId, notes, toCell, toCellReason, ngCategoryId, toNc, toNcReason));   // [RS-D10] tự thử lại khi bị chọn làm nạn nhân deadlock
 
+        /// <summary>[TH23-KN 2026-12-11] CHỈ bộ kiểm đặt true để dựng chứng từ kiểu cũ (lần nhận có NG tự lập phiếu trả — bản trước 11/12). Phần mềm luôn false.
+        ///   public vì tools\SqlDongThoi tham chiếu MES.Web như thư viện ngoài. Lần nhận do công tắc này dựng có phiếu trả → sổ đọc nghĩa cũ (IsKn = false).</summary>
+        public static bool TuLapPhieuTraNg = false;
+
         private async Task<(bool Ok, string Error)> ReceiveOnceAsync(
 
             long handoverTxId,
@@ -1168,7 +1172,13 @@ namespace MES.Web.Services
             // Bên giao phải bấm Nhận phiếu này thì hàng lỗi mới vào ô Nhận · Hàng lỗi của họ (L2: giao thì có nhận).
             // Trong lúc chờ: tính ở ô Chờ nhận → Tồn của bên giao (mục 37). Phiếu Trả hàng lỗi thì không trả lại lần nữa.
             // [GN-CELL2] Nhận vào ô Hàng lỗi thì toàn bộ là hàng lỗi bên nhận giữ — không trả lại. Trước: xét loại phiếu Trả hàng lỗi.
-            if (qtyNg > 0 && effCell != HandoverCell.Loi)
+            // [TH23-KN 2026-12-11] BỎ phiếu trả tự lập: khách 11/12 (TH3 cách 2) + 23/11 (mockup TH3, Sơ đồ chung — mọi bộ phận, cả Workflow ON / OFF):
+            //   bên nhận KHÔNG nhận chiếc lỗi — chiếc đó ở lại ô Hàng lỗi bên giao (vụ mới ở trên: nơi phát hiện = bên nhận, nơi làm lỗi = bên giao), không lập phiếu trả,
+            //   bên giao không bấm Nhận lại. Sổ: nhánh "lần nhận không có phiếu trả" (NG vào thẳng ô Hàng lỗi bên giao, như trước 23/10) + bảng không cộng chiếc đó vào
+            //   Nhận / Giao (HandoverLedgerService.IsKn, LedgerGroup.Kn*). K8 / K5 như cũ (CheckNoNewNegativeAsync dưới). Huỷ lần nhận: không còn phiếu trả để huỷ kèm.
+            //   Phiếu trả tự lập cũ (trước bản này) giữ nghĩa cũ ở mọi chỗ. Nguồn: KHÁCH 11/12 + 23/11; HÙNG 11/12 14:30 OK bản em hiểu ý 1.
+            //   Thân cũ giữ lại (không chạy) để truy: if (qtyNg > 0 && effCell != HandoverCell.Loi) { … phiếu NG_RETURN SourceReceiveId = rcv.ReceiveId … }
+            if (TuLapPhieuTraNg && qtyNg > 0 && effCell != HandoverCell.Loi)
             {
                 var now = rcv.ReceivedAt;
                 _db.HandoverTransactions.Add(new HandoverTransaction

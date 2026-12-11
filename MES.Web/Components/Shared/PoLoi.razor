@@ -184,6 +184,7 @@
             "GIAO"  => $"{g} giao {h.Qty:0.##} → {o}" + cell,
             "NHAN"  => $"{g} nhận {h.Qty:0.##} từ {o}" + cell,
             "TRA"   => $"{g} nhận lại {h.Qty:0.##} (NG lúc {o} nhận)",
+            "KN"    => $"{o} không nhận {h.Qty:0.##} chiếc lỗi lúc nhận — ở lại ô Hàng lỗi {g} (không lập phiếu trả)",   // [TH23-KN 2026-12-11]
             "HUY"   => $"{g} huỷ {h.Qty:0.##}",
             "KHACH" => $"{g} trả khách {h.Qty:0.##}",
             "SUA"   => $"{g} sửa tại nhóm {h.Qty:0.##}" + cell,   // [GC-SUA-TAI-CHO] · [N17-KCS-BO 2026-11-23] bỏ "(đạt chờ KCS xác nhận)" — chứng từ mới đạt vào thẳng ô đạt

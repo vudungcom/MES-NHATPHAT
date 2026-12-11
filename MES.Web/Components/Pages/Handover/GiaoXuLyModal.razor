@@ -418,6 +418,10 @@
         if (p.HeldCell == HandoverCell.Loi)
         {
             var hop = c.Hops.LastOrDefault(h => h.Kind == "NHAN" && h.Group == _group && h.Cell == HandoverCell.Loi && !string.IsNullOrEmpty(h.Other) && HandoverLedgerService.GroupCodes.Contains(h.Other!));
+            // [TH23-KN 2026-12-11] chiếc lỗi bên nhận không nhận lúc nhận phiếu (ở lại ô Hàng lỗi của mình) — mockup TH3 bước 3 "VL… · Gia công không nhận lúc nhận"
+            var kn = c.Hops.LastOrDefault(h => h.Kind == "KN" && h.Group == _group && !string.IsNullOrEmpty(h.Other));
+            if (kn != null && (hop == null || (kn.At ?? DateTime.MinValue) >= (hop.At ?? DateTime.MinValue)))
+                return no + " · " + HandoverLedgerService.GroupLabel(kn.Other!) + " không nhận lúc nhận (lỗi lúc nhận)";
             if (hop != null) return no + " · " + HandoverLedgerService.GroupLabel(hop.Other!) + (hop.TraVe ? " sửa chưa đạt trả về" : " trả");   // [N18-TRAVE]
         }
         return no;
@@ -888,7 +892,8 @@
         if (d == "GC" && Case != null && Case.DetectGroup == "GC") return GcBackNote(Case) + " " + tail;
         var x = HandoverLedgerService.XlDest(d, Case?.DetectGroup, Case?.FromDa == true);
         var D = HandoverLedgerService.GroupLabel(d);
-        var how = x == "GIU" ? $"{D} nhận vào ô Hàng lỗi đã xử lý (không ghi WTS số lượng, giờ làm lại ghi \"Việc không làm ra SP\") rồi giao tiếp về nơi báo lỗi."
+        var how = d == "KHO" ? "Kho nhận vào ô Hàng lỗi đã xử lý — có lại phôi dùng được (giao tiếp như phôi)."   // [TH23-KHO-NHO 2026-12-11] mockup PH1112_TH2 bước 2–3
+                : x == "GIU" ? $"{D} nhận vào ô Hàng lỗi đã xử lý (không ghi WTS số lượng, giờ làm lại ghi \"Việc không làm ra SP\") rồi giao tiếp về nơi báo lỗi."
                 : x == "XONG" && d == "KCS" ? "KCS nhận vào ô Hàng lỗi đã xử lý, kiểm lại — giờ ghi \"Việc không làm ra SP\"."
                 : x == "XONG" ? $"{D} nhận vào ô Hàng lỗi đã xử lý, tính là đã làm (không ghi WTS số lượng)."
                 : $"{D} nhận vào ô Hàng lỗi đã xử lý.";
@@ -921,7 +926,7 @@
         if (CauseMissing) return "Chọn nơi gây lỗi ở trên trước — chứng từ sẽ ghi tuỳ nơi chọn.";   // [CAUSE-BAT-BUOC] (rà Thấp 2)
         var G = HandoverLedgerService.GroupLabel(_group);
         var D = HandoverLedgerService.GroupLabel(Dest);
-        if (KhoTaro) return "Sẽ ghi: phiếu Kho giao thẳng Taro → HTSP (chờ HTSP nhận; NG lúc nhận tự trả về Kho).";   // [KHO-TARO-THANG]
+        if (KhoTaro) return "Sẽ ghi: phiếu Kho giao thẳng Taro → HTSP (chờ HTSP nhận; chiếc lỗi HTSP không nhận lúc nhận ở lại ô Hàng lỗi Kho).";   // [KHO-TARO-THANG] · [TH23-KN rà độc lập 11/12 Thấp 3] chữ theo luật mới
         if (IsTaroPhoi) return $"Sẽ ghi: phiếu Hàng lỗi công đoạn trước {G} → Kho, ô Hàng lỗi (phôi lỗi, nơi gây lỗi Khách hàng — 1 chứng từ, sinh vụ mới).";   // [KTT-PHOILOI]
         if (IsBuVu)   // [N19-BU-VU] mockup TH1b bước 3
             return $"Sẽ ghi: phiếu Kho → Gia công {_qty:0.##}, mang mã vụ {NgCaseNo.Format(_buVu!.Value)} (Gia công nhận ô Hàng lỗi đã xử lý, làm từ "

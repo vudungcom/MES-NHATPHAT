@@ -302,7 +302,9 @@ public static partial class SuaScen   // [N17-KCS-BO 2026-11-23] partial: + SuaS
                "Kho: phôi còn giao +2, ô Hàng lỗi còn 1; NC chỉ lưu cho Gia công", c8.Error + x8.Error);
         }
 
-        Console.WriteLine("[S9] NC đầu là máy loại trừ (@VAO): đạt không chọn NC → về dòng Nhận vào; chọn NC loại trừ → chặn");
+        // [TH23-KHO-NHO 2026-12-11] ĐÁP ÁN ĐỔI 11/12 theo khách (mockup TH2 + PH1112_TH2): phôi Kho tự phát hiện lỗi, Gia công sửa giúp → hàng đạt giữ chờ trả Kho
+        //   (dấu @XONG, Tồn hàng lỗi đã xử lý Gia công), không vào NC / dòng Nhận vào. Trước: "như hàng mới" về dòng Nhận vào; chọn NC loại trừ → chặn (lời máy loại trừ).
+        Console.WriteLine("[S9] NC đầu là máy loại trừ (@VAO), phôi Kho tự phát hiện lỗi nhờ Gia công sửa: đạt giữ chờ trả Kho (đáp án đổi 11/12); chọn NC → chặn");
         {
             var db9 = Seed(firstExcluded: true); var s9 = new HandoverService(db9);
             await s9.ReportNgAfterReceiveAsync(1, "KHO", HandoverNgSource.Phoi, null, 2, HandoverNgSource.DauVao, "KHACH", "", null, 1, new List<string> { "KHO" }, ngCategoryId: 1);
@@ -310,12 +312,15 @@ public static partial class SuaScen   // [N17-KCS-BO 2026-11-23] partial: + SuaS
             await s9.IssueByCellAsync(1, "KHO", "GC", 2, 1, "LOI", false, "SUA", ngCaseId: vu9);
             await s9.ReceiveAsync(db9.HandoverTransactions.List.Max(t => t.HandoverTxId), 2, 0, null, Gc);
             var ex = await s9.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vu9, 2, 0, "NC1", null, Gc);
-            Ok(!ex.Ok && ex.Error.Contains("máy loại trừ"), "NC làm tiếp là máy loại trừ bị chặn", ex.Error);
-            var c9 = await s9.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vu9, 2, 0, null, null, Gc);
+            Ok(!ex.Ok && ex.Error.Contains("trả về Kho"), "Chọn NC làm tiếp bị chặn: hàng sửa đạt trả về Kho (đáp án đổi 11/12)", ex.Error);
+            var ex2 = await s9.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vu9, 2, 0, null, null, Gc);
+            Ok(!ex2.Ok, "Bỏ trống NC (như hàng mới) cũng bị chặn — đích là trả Kho", ex2.Error);
+            var c9 = await s9.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vu9, 2, 0, HandoverLedgerService.RepXong, null, Gc);
             await s9.ConfirmRepairAsync(db9.HandoverRepairResults.List.Max(x => x.HandoverRepairResultId), 2, 0, null, Kcs);
             var a9 = await Check(db9, "S9 KCS");
             var vao = a9.G("GC").Steps.FirstOrDefault(s => HandoverLedgerService.IsVao(s.Code));
-            Ok(c9.Ok && vao != null && vao.Waiting == 2, "Hàng đạt (như hàng mới) nằm ở Nhận vào (chưa qua NC) 2", c9.Error + $" vao {vao?.Waiting}");
+            Ok(c9.Ok && (vao == null || vao.Waiting == 0) && a9.G("GC").XlGiu == 2 && a9.G("GC").ChuaLam == 0,
+               "Hàng đạt giữ chờ trả Kho (Tồn hàng lỗi đã xử lý Gia công 2), không vào Nhận vào / NC (đáp án đổi 11/12)", c9.Error + $" vao {vao?.Waiting} xl {a9.G("GC").XlGiu}");
         }
 
         Console.WriteLine("[S10] Workflow OFF: vẫn kiểm trần + quyền + khác người");
@@ -366,9 +371,10 @@ public static partial class SuaScen   // [N17-KCS-BO 2026-11-23] partial: + SuaS
             await s13.ReceiveAsync(d13.HandoverTransactions.List.Max(t => t.HandoverTxId), 2, 0, null, Gc);
             await s13.IssueByCellAsync(1, "KHO", "GC", 3, 1, "LOI", false, "SUA", ngCaseId: vb);
             await s13.ReceiveAsync(d13.HandoverTransactions.List.Max(t => t.HandoverTxId), 3, 0, null, Gc);
-            var o13 = await s13.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, va, 3, 1, null, null, Gc);
+            var nc13 = wf ? HandoverLedgerService.RepXong : null;   // [TH23-KHO-NHO 2026-12-11] đáp án đổi 11/12: phôi Kho tự phát hiện, Gia công sửa giúp → ON đích là dấu (trả Kho)
+            var o13 = await s13.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, va, 3, 1, nc13, null, Gc);
             Ok(!o13.Ok && o13.Error.Contains("tối đa 2"), $"Workflow {(wf ? "ON" : "OFF")}: vụ a đạt 3 + không đạt 1 (ô có 5) bị trần theo vụ chặn 'tối đa 2'", o13.Error);
-            var c13 = await s13.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vb, 2, 1, null, null, Gc);
+            var c13 = await s13.CreateRepairResultAsync(1, "GC", HandoverCell.Sua, vb, 2, 1, nc13, null, Gc);
             var a13 = await Check(d13, $"S13 {(wf ? "ON" : "OFF")}");
             Ok(c13.Ok && a13.Cases[vb!.Value].HeldAt("GC", HandoverCell.Sua) == 0 && a13.Cases[va!.Value].HeldAt("GC", HandoverCell.Sua) == 2,
                $"Workflow {(wf ? "ON" : "OFF")}: vụ b đạt 2 + không đạt 1 lấy đúng vụ b, vụ a còn 2", c13.Error);
