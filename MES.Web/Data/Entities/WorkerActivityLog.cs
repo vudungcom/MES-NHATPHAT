@@ -46,6 +46,11 @@ public class WorkerActivityLog
     public int? RefKhPlanDetailId { get; set; }
     /// <summary>Vụ lỗi đang sửa (NgCases.NgCaseId) — chỉ khi có RefKhPlanDetailId và vụ thuộc đúng PO đó.</summary>
     public long? NgCaseId { get; set; }
+    // [ACT-SL-VU 2026-12-12] Dòng 17 — ô Số lượng (số chiếc sửa trong khoảng giờ này), SQL 27 (decimal(10,2) NULL + CHECK NULL hoặc > 0).
+    //   Chỉ khi có PO + mã vụ; tối đa = số chiếc của vụ bộ phận mình ĐANG GIỮ (ô Hàng lỗi + Hàng sửa). Không vào sổ Giao nhận.
+    //   null = việc chung / dòng ghi trước bản này. Nguồn: KHÁCH 12/12 (Câu hỏi 2 A + 3 A, giới hạn "đang giữ"); HÙNG 12/12 14:25.
+    /// <summary>Số chiếc sửa trong khoảng giờ (chỉ khi có PO + vụ) — null = việc chung / dòng cũ.</summary>
+    public decimal? Qty { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 

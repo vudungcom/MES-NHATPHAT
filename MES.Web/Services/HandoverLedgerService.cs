@@ -451,6 +451,38 @@ namespace MES.Web.Services
         public decimal HienNhanLamHo => NhanLamHo + KnNhanLamHo;
         public decimal HienGiaoMoi   => GiaoMoi + KnGiaoMoi;
         public decimal HienGiaoLamHo => GiaoLamHo + KnGiaoLamHo;
+        /// <summary>[THEONC-NC 2026-12-12] Chỉ hiển thị: số hàng giao / nhận / đang giữ theo NC tách theo ĐOẠN máy loại trừ (nhãn NC của đoạn, "" = không xác định
+        ///   được đoạn). Gom cùng lúc với các số hạng nhSend / nhRet / ghSend / ghRet / glLamHo / glLhKho / kn*:NhanLamHo / kn*:GiaoLamHo của sổ — không đổi số nào.
+        ///   Khoá trong: nhãn NC → (khoá số hạng → số). Nguồn: KHÁCH 12/12 09:05 (Câu hỏi 4 chọn cách B, ghi rõ số của NC nào); HÙNG 12/12 13:04 OK kế hoạch.</summary>
+        public Dictionary<string, Dictionary<string, decimal>> TheoNcRaw { get; } = new(StringComparer.OrdinalIgnoreCase);
+        decimal TncV(string nc, params string[] keys) => TheoNcRaw.TryGetValue(nc, out var d) ? keys.Sum(k => d.TryGetValue(k, out var v) ? v : 0m) : 0m;
+        static readonly string[] TncNhanKeys = { "nhSend", "nhRet", "knN:NhanLamHo", "knT:NhanLamHo", "knS:NhanLamHo" };
+        static readonly string[] TncGiaoKeys = { "ghSend", "ghRet", "knN:GiaoLamHo", "knT:GiaoLamHo", "knS:GiaoLamHo" };
+        /// <summary>[THEONC-NC] Nhận · theo NC tách theo NC (tổng = HienNhanLamHo; lệch → 1 mục không nhãn = tổng, để không hiện số sai).</summary>
+        public List<(string Nc, decimal Qty)> NhanTheoNc() => TncList(TncNhanKeys, HienNhanLamHo);
+        /// <summary>[THEONC-NC] Giao · theo NC tách theo NC (tổng = HienGiaoLamHo).</summary>
+        public List<(string Nc, decimal Qty)> GiaoTheoNc() => TncList(TncGiaoKeys, HienGiaoLamHo);
+        /// <summary>[THEONC-NC] Hàng giao theo NC đang giữ, tách theo NC (tổng = LamHoGiu): nhận theo NC − trả về − trả lỗi − Taro trả phôi lỗi Kho.</summary>
+        public List<(string Nc, decimal Qty)> GiuTheoNc()
+        {
+            var l = TheoNcRaw.Keys.Select(k => (Nc: k, Qty: TncV(k, "nhSend") - TncV(k, "ghRet", "glLamHo", "glLhKho"))).Where(x => x.Qty != 0).OrderBy(x => x.Nc, NcOrder).ToList();
+            return TncOk(l, LamHoGiu) ? l : (LamHoGiu == 0 ? new() : new() { ("", LamHoGiu) });
+        }
+        List<(string Nc, decimal Qty)> TncList(string[] keys, decimal total)
+        {
+            var l = TheoNcRaw.Keys.Select(k => (Nc: k, Qty: TncV(k, keys))).Where(x => x.Qty != 0).OrderBy(x => x.Nc, NcOrder).ToList();
+            return TncOk(l, total) ? l : (total == 0 ? new() : new() { ("", total) });
+        }
+        /// <summary>[THEONC-NC rà độc lập Trung 2] Chỉ tách theo NC khi chắc đúng: tổng khớp ô, không mục âm, không lẫn mục không rõ NC với mục có NC
+        ///   (phiếu giao / trả lệch đoạn — Workflow OFF, đoạn không Taro, phiếu cũ không NC nguồn) — còn lại hiện 1 số "theo NC" như ô tổng.</summary>
+        static bool TncOk(List<(string Nc, decimal Qty)> l, decimal total)
+            => l.Sum(x => x.Qty) == total && l.All(x => x.Qty > 0) && !(l.Count > 1 && l.Any(x => x.Nc == ""));
+        /// <summary>[THEONC-NC] Xếp nhãn NC theo số (NC 3 trước NC 12); nhãn rỗng cuối.</summary>
+        static readonly IComparer<string> NcOrder = Comparer<string>.Create((a, b) =>
+        {
+            static (int, int, string) K(string x) { var d = new string(x.SkipWhile(c => !char.IsDigit(c)).TakeWhile(char.IsDigit).ToArray()); return (x == "" ? 1 : 0, int.TryParse(d, out var n) ? n : int.MaxValue, x); }
+            return K(a).CompareTo(K(b));
+        });
         /// <summary>Tồn = ΣNhận − ΣGiao + Chờ nhận + Chờ KCS. [GN-RECV-NG] trước: ΣNhận − ΣGiao (hàng chờ nhận nằm ngoài, ở dòng Đang giao). [GC-SUA-TAI-CHO] + Chờ KCS.</summary>
         public decimal Ton      { get; set; }
 
@@ -1594,6 +1626,9 @@ namespace MES.Web.Services
             return d;
         }
 
+        /// <summary>[THEONC-NC 2026-12-12] Nhãn NC của đoạn máy loại trừ ("NC3", nhiều NC: "NC3–NC5"); null = không xác định được đoạn.</summary>
+        public static string? TncLabel(LedgerLamHoRun? r)
+            => r == null ? null : r.Ncs.Count > 1 ? NcName(r.Ncs[0]) + "–" + NcName(r.Ncs[^1]) : NcName(string.IsNullOrEmpty(r.Key) ? r.Ncs.FirstOrDefault() : r.Key);
         /// <summary>[TARO-LAMHO-NC] Đoạn làm hộ của phiếu Gia công giao theo NC từ <paramref name="fromNc"/> (phiếu cũ không ghi NC nguồn: đoạn duy nhất nếu có).</summary>
         static LedgerLamHoRun? LamHoRunFrom(List<LedgerLamHoRun> runs, string? fromNc)
             => string.IsNullOrWhiteSpace(fromNc) ? (runs.Count == 1 ? runs[0] : null)   // phiếu cũ không NC nguồn: chỉ gán khi PO có đúng 1 đoạn (rà vòng 2 L4)
@@ -1736,6 +1771,7 @@ namespace MES.Web.Services
                 if (!acc.TryGetValue((g, key), out var t)) acc[(g, key)] = t = new LedgerTerm { Label = label };
                 return t;
             }
+            string? tncCur = null;   // [THEONC-NC 2026-12-12] nhãn NC của đoạn máy loại trừ mà phiếu đang tính thuộc về (chỉ hiển thị); đặt ở đầu mỗi phiếu
             void Add(string g, string key, string label, decimal qty, LedgerDoc doc)
             {
                 if (qty == 0) return;
@@ -1743,6 +1779,12 @@ namespace MES.Web.Services
                 t.Value += qty;
                 doc.Qty = qty;
                 t.Docs.Add(doc);
+                if (key is "nhSend" or "nhRet" or "ghSend" or "ghRet" or "glLamHo" or "glLhKho" || key.StartsWith("kn") && key.EndsWith("LamHo"))
+                {   // [THEONC-NC] gom thêm theo NC — không đổi số hạng của sổ
+                    var gr = row.G(g); var nk = tncCur ?? "";
+                    if (!gr.TheoNcRaw.TryGetValue(nk, out var d)) gr.TheoNcRaw[nk] = d = new Dictionary<string, decimal>();
+                    d[key] = (d.TryGetValue(key, out var o) ? o : 0m) + qty;
+                }
             }
             // [XL-TU-SUA-HIEN 2026-12-11] sự kiện ô Tồn hàng lỗi đã xử lý theo (nhóm, vụ) — chỉ để tách phần hiển thị (xem LedgerGroup.XlTuS)
             //   Kind: "S"/"L" = nhóm tự sửa đạt vào giữ (Kết quả sửa ở ô Hàng sửa / Hàng lỗi) · "R" = nhận hàng đã sửa vào giữ · "G" = phiếu giao từ ô này
@@ -1904,8 +1946,18 @@ namespace MES.Web.Services
                 }
             }
 
+            // [THEONC-NC rà độc lập Trung 1] vụ hàng làm hộ sinh từ WTS Taro làm hộ NG / báo lỗi NG ở WTS (HelpFromNc chỉ gán SAU vòng phiếu) → đoạn của vụ,
+            //   để phiếu trả lỗi hàng làm hộ (không ghi NC nhận) gắn đúng NC khi PO có ≥ 2 đoạn. Cùng điều kiện với khối WTS / báo lỗi bên dưới. Chỉ hiển thị.
+            var tncCaseRun = new Dictionary<long, LedgerLamHoRun>();
+            foreach (var w in inp.Wts)
+                if (w.Ng != 0 && w.ProcessGroup == "TARO" && w.NgCaseId is long wc && !IsNgMoi(w) && lamHoCode.TryGetValue((w.WtsCode ?? w.NC ?? "").Trim(), out var wnc)
+                    && row.LamHoRuns.FirstOrDefault(r => r.Ncs.Contains(wnc, StringComparer.OrdinalIgnoreCase)) is { } wr) tncCaseRun.TryAdd(wc, wr);
+            foreach (var nr in inp.NgReps)
+                if (nr.Source == HandoverNgSource.NgW && nr.Group == "HTSP" && !string.IsNullOrEmpty(nr.NC) && nr.NgCaseId is long nc0
+                    && row.LamHoRuns.FirstOrDefault(r => string.Equals(r.Key, nr.NC, StringComparison.OrdinalIgnoreCase)) is { } nrr) tncCaseRun.TryAdd(nc0, nrr);
             foreach (var t in inp.Txs.OrderBy(x => x.At))
             {
+                tncCur = null;   // [THEONC-NC] đặt lại mỗi phiếu
                 // [GN-NG-OUT] Phiếu Huỷ / Trả khách: chỉ có bên giao, hàng lỗi đang giữ ra khỏi PO ngay khi lập phiếu.
                 if (HandoverPurpose.IsOut(t.Purpose))
                 {
@@ -1954,6 +2006,11 @@ namespace MES.Web.Services
                 bool isHelp = purpose is HandoverPurpose.HelpSend or HandoverPurpose.HelpReturn;
                 bool lhLoi  = HandoverCell.IsLamHoLoi(purpose, t.FromCell);   // [TARO-LAMHO-NC] trả lỗi hàng làm hộ (mang vụ) về Gia công ô Hàng lỗi
                 LedgerCase? csL = lhLoi ? Cs(t.NgCaseId) : null;
+                if (isHelp)   // [THEONC-NC 2026-12-12] đoạn máy loại trừ của phiếu theo NC (chỉ để tách số hiển thị theo NC): giao = đoạn có NC nguồn = FromNC (Kho giao thẳng Taro: @VAO);
+                    //   trả về = đoạn có NC sau = ToNC; trả lỗi hàng làm hộ không ghi NC nhận → đoạn của NC nguồn lúc giao (vụ)
+                    tncCur = TncLabel((purpose == HandoverPurpose.HelpSend ? LamHoRunFrom(row.LamHoRuns, t.FromNC)
+                                      : row.LamHoRunTo(t.ToNC) ?? (lhLoi ? (t.NgCaseId is long lc && tncCaseRun.TryGetValue(lc, out var lcr) ? lcr : LamHoRunFrom(row.LamHoRuns, csL!.HelpFromNc)) : null))
+                                      ?? (row.LamHoRuns.Count == 1 ? row.LamHoRuns[0] : null));   // PO chỉ 1 đoạn: chắc chắn là đoạn đó
                 string? fromCell = isHelp ? null
                     : t.FromCell ?? (purpose == HandoverPurpose.RepairReturn
                         ? (suaRunning[t.From] >= giao && giao > 0 ? HandoverCell.Sua : HandoverCell.Loi)   // [GN-CELL] phiếu Trả hàng đã sửa cũ
@@ -2069,6 +2126,7 @@ namespace MES.Web.Services
                             //   Nguồn: KHÁCH 12/11 (3.3 a = A); HÙNG 12/11 14:00 (chỉ trả Kho).
                             if (IsTaroPhoiLoi(t, purpose))
                             {
+                                tncCur = TncLabel(LamHoRunFrom(row.LamHoRuns, VaoCode));   // [THEONC-NC] phôi lỗi của đoạn đầu chuỗi (Kho giao thẳng Taro)
                                 Add(t.From, "glLhKho", "Giao Hàng lỗi (Taro trả phôi lỗi về Kho — hàng giao theo NC)", giao, txDoc);
                                 if (LamHoRunFrom(row.LamHoRuns, VaoCode) is { } rpk) rpk.TraKho += giao;
                                 csT!.HelpFromNc ??= VaoCode;   // sửa đạt về Gia công: như hàng mới (chưa qua NC nào — NC đầu là Taro)
@@ -2248,6 +2306,7 @@ namespace MES.Web.Services
                     }
                 }
             }
+            tncCur = null;   // [THEONC-NC] hết vòng phiếu
 
             // ── WTS ─────────────────────────────────────────────────────
             // [N21-NGW 2026-11-25] Dòng WTS theo luật N21 (NG không tự sinh vụ — IsNgMoi): NG vẫn ra khỏi Chưa làm (NG cuối, trần L3 như cũ) nhưng nằm ở

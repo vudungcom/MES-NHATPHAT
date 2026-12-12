@@ -4058,7 +4058,7 @@ else
     }
     private static string WtsNgText(WtsRow row)
         => row.ActivityLogId.HasValue && !row.WtsLogId.HasValue
-            ? (row.NgCaseId != null ? "sửa " + NgCaseNo.Format(row.NgCaseId.Value) + (string.IsNullOrEmpty(row.NgReason) ? "" : " · " + row.NgReason) : "")   // [ML16-ACT] giờ sửa theo vụ lỗi
+            ? (row.NgCaseId != null ? "sửa " + NgCaseNo.Format(row.NgCaseId.Value) + (string.IsNullOrEmpty(row.NgReason) ? "" : " · " + row.NgReason) + (row.ActQty is decimal _aq ? $" · {_aq:0.##} chiếc" : "") : "")   // [ML16-ACT] giờ sửa theo vụ lỗi · [ACT-SL-VU] + số lượng
             : row.NgCaseId == null && string.IsNullOrWhiteSpace(row.NgReason) && row.QtyNg > 0 ? NgChuaBaoText   /* (rà lượt 2 L7) chữ trống = không lý do */   // [N21-NGW] dòng theo luật N21: WTS không tự sinh vụ
             : (row.NgReason ?? "") + (row.NgCaseId != null && row.QtyNg > 0 ? " · " + NgCaseNo.Format(row.NgCaseId.Value) : "");
     // [N21-NGW 2026-11-25] WTS có NG không tự sinh mã vụ (mọi bộ phận): không chọn loại lỗi ở đây — báo lỗi riêng ở trang Giao nhận (form Giao / xử lý hàng,
@@ -4853,6 +4853,7 @@ else
                 PartNo        = log.RefKhPlanDetailId.HasValue ? _allRows.FirstOrDefault(r => r.KhPlanDetailId == log.RefKhPlanDetailId)?.PartNo : null,
                 RefKhPlanDetailId = log.RefKhPlanDetailId,
                 NgCaseId      = log.NgCaseId,
+                ActQty        = log.Qty,   // [ACT-SL-VU]
 
                 NC            = null,
 
@@ -5376,6 +5377,14 @@ else
         public int?    RefId         { get; set; }
         public long?   NgCaseId      { get; set; }
         public List<(long Id, string Label)> Cases { get; set; } = new();
+        // [ACT-SL-VU 2026-12-12] Số lượng + vụ bộ phận đang giữ (máy chủ WtsSaveService kiểm lại)
+        public string  QtyText       { get; set; } = "";
+        public List<(long Id, string Label)> AllCases { get; set; } = new();   // mọi vụ của PO (đọc DB) — Cases = phần được chọn
+        public Dictionary<long, decimal> Held { get; set; } = new();          // vụ → số bộ phận đang giữ (ô Hàng lỗi + Hàng sửa)
+        public bool    PoOff         { get; set; }                             // PO Workflow OFF: vụ không giữ vẫn chọn được (máy chủ chỉ cảnh báo)
+        public string? HeldNote      { get; set; }
+        public long?   SavedCaseId   { get; set; }                             // vụ của dòng đang sửa (giữ trong danh sách dù hàng đã rời ô)
+        public int?    SavedRefId    { get; set; }
         public string? Error         { get; set; }
         public bool    Busy          { get; set; }
         public bool    Done          { get; set; }
@@ -5471,13 +5480,72 @@ else
     private string ActReasonStyle => _act?.Cu == true ? "min-width:220px" : "display:none";   // [ACT-SUA-CU] (luật Razor: không lồng nháy trong style)
     private string ActTitle => _act?.ActivityLogId != null ? "Sửa việc không ra sản phẩm" : "Việc không ra sản phẩm";
 
-    private void OpenActivityNew()
+    private async Task OpenActivityNew()
     {
         if (!IsToday) return;
         var lastEnd = _rows.Where(r => r.Saved).Select(r => (DateTime?)r.EndTime).Max();
         var st = lastEnd.HasValue && lastEnd.Value.Date == _workDate.Date ? lastEnd.Value : DateTime.Now;
-        _act = new ActForm { Start = st.ToString("HH:mm"), End = "" };
+        // [ACT-SL-VU] sổ các PO có vụ lỗi → danh sách PO bộ phận đang giữ hàng lỗi (qua cổng _dbGate như lượt nạp khác).
+        //   Nạp XONG rồi mới mở form (rà độc lập T1: mở form trước → chọn PO lúc đang nạp = 2 lệnh cùng DbContext).
+        string? _ldErr = null;
+        await _dbGate.WaitAsync();
+        try { await LoadActLedgersAsync(); }
+        catch (Exception ex) { Db.ChangeTracker.Clear(); _actLedgers = new(); _ldErr = UiSafe.Text(ex, Logger, "nạp danh sách PO đang giữ hàng lỗi"); }
+        finally { _dbGate.Release(); }
+        _act = new ActForm { Start = st.ToString("HH:mm"), End = "", Error = _ldErr };
     }
+
+    // ════════════════════════════════════════════════════════════════════════════
+    // [ACT-SL-VU 2026-12-12] Dòng 17 — danh sách PO / mã vụ chỉ cái bộ phận mình ĐANG GIỮ hàng lỗi (ô Hàng lỗi + Hàng sửa), mã vụ bắt buộc khi có PO,
+    //   ô Số lượng (tối đa = số chiếc của vụ bộ phận đang giữ). Bộ phận = nhóm WTS của mã CV ∩ nhóm WTS của bạn (chưa chọn mã: mọi nhóm của bạn).
+    //   Máy chủ (WtsSaveService [ACT-SL-VU]) kiểm lại; Workflow OFF: vụ không giữ vẫn chọn được, vượt số chỉ cảnh báo.
+    //   Nguồn: KHÁCH 12/12 (Câu hỏi 2 A + 3 A, giới hạn "đang giữ"); HÙNG 12/12 14:25, 15:07.
+    // ════════════════════════════════════════════════════════════════════════════
+    private Dictionary<int, LedgerRow> _actLedgers = new();
+    private async Task LoadActLedgersAsync()
+    {
+        var ids = _allRows.Select(r => r.KhPlanDetailId).ToHashSet();
+        var withCase = await Db.NgCases.AsNoTracking().Select(c => c.KhPlanDetailId).Distinct().ToListAsync();
+        _actLedgers = await LedgerSvc.GetLedgerForDetailsAsync(withCase.Where(ids.Contains).ToList());
+    }
+    private List<string> ActGroupsNow()
+    {
+        bool admin = _groupCode == "ADMIN";
+        var mine = PermCheck.WtsGroupKey.Where(k => _perms.TryGetValue(k.Key, out var pm) && (pm.CanView || pm.CanEdit)).Select(k => k.Group).ToList();
+        var code = (_act?.WtsCode ?? "").Trim();
+        var task = code.Length == 0 ? null : ActTasks.FirstOrDefault(t => string.Equals(t.TaskCode.Trim(), code, StringComparison.OrdinalIgnoreCase));
+        var codeGroups = task == null
+            ? (admin ? PermCheck.WtsGroupKey.Select(k => k.Group).ToList() : mine)
+            : _categoryMapping.Where(kv => kv.Value.Contains(task.CategoryCode)).Select(kv => kv.Key).ToList();
+        return WtsSaveService.ActGroups(codeGroups, admin, mine);
+    }
+    private bool ActPoHeld(int id, List<string> groups)
+        => _actLedgers.TryGetValue(id, out var l) && WtsSaveService.ActCasesHeld(l, groups).Count > 0;
+    private string ActPoHeldText(int id, List<string> groups)
+        => _actLedgers.TryGetValue(id, out var l) && WtsSaveService.ActCasesHeld(l, groups) is { Count: > 0 } h ? $" · đang giữ {h.Values.Sum():0.##} chiếc lỗi" : "";
+    /// <summary>[ACT-SL-VU] Lọc lại danh sách vụ theo bộ phận hiện tại (đổi mã CV đổi bộ phận) — không đọc DB.</summary>
+    private void RecalcActCases()
+    {
+        if (_act == null) return;
+        _act.Held = new(); _act.PoOff = false; _act.HeldNote = null;
+        if (_act.RefId == null) { _act.Cases = new(); _act.QtyText = ""; return; }   // rà độc lập C2: bỏ PO → xoá Số lượng (ô khoá, không xoá tay được)
+        var groups = ActGroupsNow();
+        if (_actLedgers.TryGetValue(_act.RefId.Value, out var lr))
+        {
+            _act.Held = WtsSaveService.ActCasesHeld(lr, groups);
+            _act.PoOff = !lr.ApplyWorkflow;
+        }
+        long? keep = _act.RefId == _act.SavedRefId ? _act.SavedCaseId : null;   // dòng đang sửa: vụ đã lưu vẫn hiện
+        _act.Cases = _act.AllCases.Where(c => _act.Held.ContainsKey(c.Id) || _act.PoOff || c.Id == keep)
+            .Select(c => (c.Id, c.Label + (_act.Held.TryGetValue(c.Id, out var q) ? $" · đang giữ {q:0.##}" : c.Id == keep ? " · đã lưu" : " · không giữ")))
+            .ToList();
+        if (_act.NgCaseId != null && !_act.Cases.Any(c => c.Id == _act.NgCaseId)) _act.NgCaseId = null;
+        if (_act.Held.Count == 0)
+            _act.HeldNote = $"{WtsSaveService.ActGroupText(groups)} không giữ hàng lỗi nào của PO này (ô Hàng lỗi / Hàng sửa)"
+                          + (_act.PoOff ? " — PO Workflow OFF: vẫn chọn được vụ, lưu sẽ cảnh báo." : " — chỉ ghi giờ sửa cho PO bộ phận mình đang giữ hàng lỗi.");
+    }
+    private string ActQtyHint => _act?.NgCaseId is long hc && _act.Held.TryGetValue(hc, out var hq) ? $"tối đa {hq:0.##}" : "";
+    private void OnActQtyChanged(ChangeEventArgs e) { if (_act == null) return; _act.QtyText = (e.Value?.ToString() ?? "").Trim(); ActTouched(); }
 
     private async Task OpenActivityEditAsync(WtsRow row)
     {
@@ -5493,7 +5561,12 @@ else
             RefId         = row.RefKhPlanDetailId,
             PoText        = row.RefKhPlanDetailId.HasValue ? (_allRows.FirstOrDefault(r => r.KhPlanDetailId == row.RefKhPlanDetailId) is { } _rd ? ActPoKey(_rd) : "") : "",   // [ACT-PODUP]
             NgCaseId      = row.NgCaseId,
+            QtyText       = row.ActQty is decimal _aq ? _aq.ToString("0.##") : "",   // [ACT-SL-VU]
+            SavedCaseId   = row.NgCaseId,
+            SavedRefId    = row.RefKhPlanDetailId,
         };
+        // [ACT-SL-VU] sổ các PO có vụ (đã trong cổng _dbGate — EditSavedRow)
+        await LoadActLedgersAsync();
         // [ACT-SUA-CU] R-10: dòng cu giữ ca đã lưu ở khoảng nghỉ dòng gốc (dòng không chạm nghỉ → ca đang chọn, như máy chủ)
         if (_act.Cu && row.Breaks.FirstOrDefault(b => b.CaId != null)?.CaId is int _caA)
         {
@@ -5514,15 +5587,23 @@ else
     private void CloseActivity() => _act = null;
 
     // Gợi ý PO: lọc theo chữ đang gõ, tối đa 200 dòng (không vẽ cả danh sách KH)
-    private IEnumerable<KhPlanDetailRow> ActPoOptions => _act == null ? Enumerable.Empty<KhPlanDetailRow>()
-        : _allRows.Where(r => _act.PoFilter.Length == 0
+    private IEnumerable<KhPlanDetailRow> ActPoOptions
+    {
+        get
+        {
+            if (_act == null) return Enumerable.Empty<KhPlanDetailRow>();
+            var _g = ActGroupsNow();   // [ACT-SL-VU] tính 1 lần mỗi lượt vẽ
+            return _allRows.Where(r => ActPoHeld(r.KhPlanDetailId, _g) || r.KhPlanDetailId == _act.SavedRefId)   // [ACT-SL-VU] chỉ PO bộ phận đang giữ hàng lỗi (+ PO của dòng đang sửa)
+                .Where(r => _act.PoFilter.Length == 0
                            || r.PurchaseOrder.Contains(_act.PoFilter, StringComparison.OrdinalIgnoreCase)
                            || r.PartNo.Contains(_act.PoFilter, StringComparison.OrdinalIgnoreCase)
                            || ActPoKey(r).Contains(_act.PoFilter, StringComparison.OrdinalIgnoreCase)).Take(200);   // [ACT-PODUP] đã chọn "PO · Part" vẫn hiện gợi ý
+        }
+    }
     private void OnActPoInput(ChangeEventArgs e) { if (_act != null) _act.PoFilter = (e.Value?.ToString() ?? "").Trim(); }
 
     private void ActTouched() { if (_act != null) { _act.Done = false; _act.Error = null; } }
-    private void OnActCodeChanged(ChangeEventArgs e) { if (_act == null) return; _act.WtsCode = e.Value?.ToString() ?? ""; ActTouched(); }
+    private void OnActCodeChanged(ChangeEventArgs e) { if (_act == null) return; _act.WtsCode = e.Value?.ToString() ?? ""; ActTouched(); RecalcActCases(); }   // [ACT-SL-VU] đổi mã → đổi bộ phận
     private void OnActStartChanged(ChangeEventArgs e) { if (_act == null) return; _act.Start = ActHm(e.Value?.ToString()); SyncActNghi(); ActTouched(); }   // [ML17-XN] + đồng bộ ô làm thông nghỉ
     private void OnActEndChanged(ChangeEventArgs e) { if (_act == null) return; _act.End = ActHm(e.Value?.ToString()); SyncActNghi(); ActTouched(); }
     /// <summary>[PH1112-ACT-GIO24 2026-12-11] ô giờ chữ 24h: chuẩn hoá như dòng WTS (TryParseHHmm — gõ "915" / "9:15" → "09:15"); gõ sai giữ nguyên để lời báo lúc lưu. Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37.</summary>
@@ -5553,7 +5634,11 @@ else
         _act.NgCaseId = null;
         ActTouched();
         _act.Error = _dupMsg;
-        await LoadActCasesAsync();
+        // [ACT-SL-VU] rà độc lập T1: đọc vụ của PO qua cổng _dbGate (trước: không qua cổng — trùng lượt nạp khác trên cùng DbContext)
+        await _dbGate.WaitAsync();
+        try { await LoadActCasesAsync(); }
+        catch (Exception ex) { Db.ChangeTracker.Clear(); if (_act != null) _act.Error = UiSafe.Text(ex, Logger, "nạp mã vụ của PO"); }
+        finally { _dbGate.Release(); }
     }
 
     private void OnActCaseChanged(ChangeEventArgs e)
@@ -5566,12 +5651,13 @@ else
     private async Task LoadActCasesAsync()
     {
         if (_act == null) return;
-        _act.Cases = new();
-        if (_act.RefId == null) return;
+        _act.Cases = new(); _act.AllCases = new();
+        if (_act.RefId == null) { RecalcActCases(); return; }
         var ids = await Db.NgCases.AsNoTracking().Where(c => c.KhPlanDetailId == _act.RefId.Value)
                           .OrderByDescending(c => c.NgCaseId).Select(c => c.NgCaseId).ToListAsync();
         var lbl = await NgCaseService.GetCaseLabelsAsync(Db, ids.Select(x => (long?)x));
-        _act.Cases = ids.Select(id => (id, NgCaseNo.Format(id) + (lbl.TryGetValue(id, out var l) ? " · " + l : ""))).ToList();
+        _act.AllCases = ids.Select(id => (id, NgCaseNo.Format(id) + (lbl.TryGetValue(id, out var l) ? " · " + l : ""))).ToList();
+        RecalcActCases();   // [ACT-SL-VU] chỉ vụ bộ phận đang giữ
     }
 
     private static bool TryParseHm(string? s, out TimeSpan t)
@@ -5597,6 +5683,14 @@ else
             if (WtsSaveService.CuReasonError(_act.Reason) != null)
             { _act.Error = "Đã qua ngày mới — dòng đang sửa nay là dòng ngày cũ: nhập lý do (≥ 3 ký tự) rồi bấm Lưu lại."; return; }
         }
+        // [ACT-SL-VU] Số lượng: trống = null (máy chủ báo khi có PO mà chưa nhập)
+        decimal? _qty = null;
+        if (_act.QtyText.Length > 0)
+        {
+            if (!decimal.TryParse(_act.QtyText, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var _q))
+            { _act.Error = "Số lượng phải là số (số chiếc)."; return; }
+            _qty = _q;
+        }
         SyncActNghi();   // [ML17-XN] ô làm thông khớp khoảng nghỉ ca đang chọn trước khi gửi
         _act.Busy = true;
         // [ACT-DBGATE 2026-11-20] Lưu "Việc không ra SP" qua cổng _dbGate như Lưu nhóm / Sửa / Xoá (trước: không qua cổng → bấm Lưu việc đúng lúc
@@ -5615,6 +5709,7 @@ else
                 Notes             = _act.Notes,
                 RefKhPlanDetailId = _act.RefId,
                 NgCaseId          = _act.NgCaseId,
+                Qty               = _qty,   // [ACT-SL-VU]
                 CaId              = _act.CaFixed ? _act.CaKeep?.CaId : SelectedCa?.CaId,   // [ML17-XN][CA-NGHI-HIST] ca + giờ nghỉ lúc lưu chép vào WtsBreakWorkLogs · [ACT-SUA-CU] ca dòng gốc
                 Breaks            = ActBreaks().Select(b => new WorkMinutes.SentBreak { BreakStart = b.BreakStart, BreakEnd = b.BreakEnd, WorkedMin = b.WorkedMin }).ToList(),
                 EditReason        = _act.Reason,   // [ACT-SUA-CU] lý do sửa dòng ngày cũ / của người khác
@@ -5622,6 +5717,7 @@ else
             if (!res.Ok) { _act.Error = res.ErrorMsg; return; }
             await LoadSavedRowsAsync();
             _act = null;
+            if (res.Warnings.Count > 0) _wtsNotice = "Đã lưu. " + string.Join("\n", res.Warnings);   // [ACT-SL-VU] Workflow OFF: cảnh báo vượt số đang giữ
         }
         catch (Exception ex) { if (_act != null) _act.Error = UiSafe.Text(ex, Logger, "lưu Việc không ra sản phẩm"); }   // [C-11 2026-11-16] không hiện SqlException thô
         finally { _dbGate.Release(); if (_act != null) _act.Busy = false; }   // [ACT-DBGATE]
@@ -5663,15 +5759,16 @@ else
                 <div class="col-auto" style="min-width:150px">
                     <label class="form-label small mb-0">PO (sửa hàng — tuỳ chọn)</label>
                     <input class="form-control form-control-sm" list="actPoList" value="@_act.PoText" @oninput="OnActPoInput" @onchange="OnActPoChanged" placeholder="để trống = việc chung" />
+                    @{ var _apg = ActGroupsNow(); }
                     <datalist id="actPoList">
                         @foreach (var r in ActPoOptions)
                         {
-                            <option value="@ActPoKey(r)">@r.PlanNo</option>
+                            <option value="@ActPoKey(r)">@(r.PlanNo + ActPoHeldText(r.KhPlanDetailId, _apg))</option>   @* [ACT-SL-VU] *@
                         }
                     </datalist>
                 </div>
                 <div class="col-auto" style="min-width:170px">
-                    <label class="form-label small mb-0">@NgCaseNo.TermCap đang sửa (tuỳ chọn)</label>
+                    <label class="form-label small mb-0">@NgCaseNo.TermCap đang sửa <span class="text-danger" title="Bắt buộc khi có PO">*</span></label>   @* [ACT-SL-VU] bắt buộc khi có PO (Câu hỏi 3 A) *@
                     @* [ML41-SELECT-STALE 2026-11-02] @key = danh sách vụ của PO: đổi PO → tạo lại ô vụ (không giữ vụ của PO cũ trên màn hình) *@
                     <select @key="_act.Cases" class="form-select form-select-sm" @onchange="OnActCaseChanged" disabled="@(_act.RefId == null)">
                         <option value="" selected="@(_act.NgCaseId == null)">—</option>
@@ -5680,6 +5777,12 @@ else
                             <option value="@c.Id" selected="@(_act.NgCaseId == c.Id)">@c.Label</option>
                         }
                     </select>
+                </div>
+                @* [ACT-SL-VU 2026-12-12] ô Số lượng (Câu hỏi 2 A): chỉ khi có PO; tối đa = số chiếc của vụ bộ phận đang giữ *@
+                <div class="col-auto">
+                    <label class="form-label small mb-0">Số lượng</label>
+                    <input id="actQty" type="number" min="1" step="1" class="form-control form-control-sm text-center" style="width:80px" value="@_act.QtyText" @onchange="OnActQtyChanged" disabled="@(_act.RefId == null)" />
+                    <div class="text-muted" style="font-size:10px">@ActQtyHint</div>
                 </div>
                 @* [ACT-SUA-CU 2026-11-20] sửa việc ngày cũ / của người khác: lý do bắt buộc (máy chủ kiểm 3–150) *@
                 <div class="col-auto" style="@ActReasonStyle">
@@ -5692,12 +5795,16 @@ else
                 </div>
             </div>
             @ActNghiUi()   @* [ML17-XN] làm thông nghỉ *@
+            @if (_act.HeldNote != null)
+            {
+                <div id="actHeldNote" class="text-warning-emphasis small mt-1">@_act.HeldNote</div>   @* [ACT-SL-VU] *@
+            }
             @if (_act.Error != null)
             {
                 <div class="text-danger small mt-1">@_act.Error</div>
             }
             <div class="text-muted mt-1" style="font-size:10px">
-                Không có số lượng, không ảnh hưởng giao nhận. Mã CV lấy từ WTS tiêu chuẩn của nhóm bạn; tính hiệu suất theo cờ Có ích / Vô ích của mã. Không được trùng giờ với dòng WTS khác của bạn.
+                Sửa hàng có PO: chọn @NgCaseNo.Term bộ phận bạn đang giữ + Số lượng (tối đa = số chiếc của vụ bộ phận đang giữ) — số lượng chỉ để tra cứu, không đổi số giao nhận. Mã CV lấy từ WTS tiêu chuẩn của nhóm bạn; tính hiệu suất theo cờ Có ích / Vô ích của mã. Không được trùng giờ với dòng WTS khác của bạn.
             </div>
         </div>
     };
@@ -8346,6 +8453,7 @@ else
         public int? KhPlanDetailId { get; set; }
 
         public int? RefKhPlanDetailId { get; set; }   // [ML16-ACT] PO tham chiếu của dòng việc không ra SP (giờ sửa)
+        public decimal? ActQty { get; set; }   // [ACT-SL-VU] Số lượng của dòng việc không ra SP (giờ sửa) — null = việc chung / dòng cũ
 
         public DateTime StartTime { get; set; }
 

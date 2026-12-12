@@ -466,6 +466,39 @@ else
                     </div>
                 }
             }
+            @if (_explainTnc != null)
+            {
+                @* [THEONC-GIAITHICH 2026-12-12] ô "0 + 15 theo NC3": giải thích thêm phần theo NC (trước chỉ giải thích phần Hàng mới) *@
+                <div id="gnExplainTnc" class="border-top mt-3 pt-2">
+                    <div class="fw-semibold">@_explainTnc.Title</div>
+                    <div class="text-muted small">Phần "+ n theo NC" trong ô — hàng Gia công giao theo NC (máy loại trừ), ngoài số Hàng mới, không vào Chưa làm, tính vào Tồn</div>
+                    <div class="fw-semibold mb-1">@_explainTnc.Formula</div>
+                    <div class="gn-arith">@_explainTnc.Arithmetic</div>
+                    @if (_explainTncNc.Count > 0)
+                    {
+                        <div class="small mb-1">Theo NC: @string.Join(" · ", _explainTncNc.Select(x => (x.Nc == "" ? "NC" : x.Nc) + " " + x.Qty.ToString("0.##")))</div>
+                    }
+                    @foreach (var t in _explainTnc.Terms)
+                    {
+                        <div class="mb-2">
+                            <div class="d-flex justify-content-between">
+                                <span><strong class="@(t.Sign < 0 ? "text-danger" : "text-success")">@(t.Sign < 0 ? "−" : "+")</strong> @t.Label</span>
+                                <strong class="gn-num">@t.Value.ToString("0.##")</strong>
+                            </div>
+                            @foreach (var d in t.Docs.OrderBy(x => x.At))
+                            {
+                                <div class="gn-doc d-flex justify-content-between gap-2">
+                                    <span>
+                                        @if (d.At.HasValue) { <span class="text-muted">@d.At.Value.ToString("dd/MM HH:mm") · </span> }
+                                        @d.Text
+                                    </span>
+                                    <span class="gn-num">@d.Qty.ToString("0.##")</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
             <div class="small text-muted mt-3 border-top pt-2">
                 Thấy số nào không khớp thực tế: chụp khung này gửi kèm Mã PO để kiểm. Số trên trang chỉ thay đổi khi có chứng từ mới (phiếu, lần nhận, WTS).
             </div>
@@ -1170,6 +1203,18 @@ else
     // ── Hiển thị ──────────────────────────────────────────────────────
     bool _showFormula;      // nút Ẩn/Hiện công thức — mặc định ẩn
     LedgerExplain? _explain;
+    // [THEONC-GIAITHICH 2026-12-12] bấm ô Nhận / Giao · Hàng mới có "+ n theo NC": khung công thức giải thích thêm phần theo NC (cột NhanLamHo / GiaoLamHo của sổ).
+    //   Chỉ hiển thị. Nguồn: CLAUDE (ghi nhớ gói THEONC — bấm ô chỉ giải thích phần Hàng mới); HÙNG 12/12 15:07 "trong khi chờ thì code các phần khác".
+    LedgerExplain? _explainTnc;
+    List<(string Nc, decimal Qty)> _explainTncNc = new();
+    void SetExplainTnc(LedgerGroup? g, string colKey)
+    {
+        _explainTnc = null; _explainTncNc = new();
+        if (g == null) return;
+        var l = colKey == "NhanMoi" ? g.NhanTheoNc() : colKey == "GiaoMoi" ? g.GiaoTheoNc() : null;
+        if (l is not { Count: > 0 }) return;
+        if (g.Explains.TryGetValue(colKey == "NhanMoi" ? "NhanLamHo" : "GiaoLamHo", out var e)) { _explainTnc = e; _explainTncNc = l; }
+    }
     string _explainPo = "";
     string _explainKey = "";
 
@@ -1276,13 +1321,29 @@ else
     {
         var v = c.Get(g);
         var isNeg = v < 0;
-        var changed = prev != null ? c.Get(prev) != v : false;
+        // [THEONC-NC 2026-12-12] cách B khách chọn (Câu hỏi 4): ô Nhận / Giao · Hàng mới ghi thêm "+ n theo NC k" — hàng giao theo NC (máy loại trừ) tách theo NC của đoạn,
+        //   để biết hàng đang ở NC nào (rồi quay lại Gia công). Chỉ hiển thị: số chính của ô giữ nguyên (Hàng mới). Nguồn: KHÁCH 12/12 09:05; HÙNG 12/12 13:04 OK.
+        var tnc = c.Key == "NhanMoi" ? g.NhanTheoNc() : c.Key == "GiaoMoi" ? g.GiaoTheoNc() : null;
+        var tncPrev = prev == null ? null : c.Key == "NhanMoi" ? prev.NhanTheoNc() : c.Key == "GiaoMoi" ? prev.GiaoTheoNc() : null;
+        var changed = prev != null ? c.Get(prev) != v || (tnc != null && !tnc.SequenceEqual(tncPrev ?? new())) : false;
         var isActive = prev == null && _explain != null && _explainKey == $"{row.KhPlanDetailId}|{g.Code}|{c.Key}";
         var first = c.Key is "NhanMoi" or "GiaoMoi" or "ChuaLam" || (g.IsKho && c.Key == "Ton");
         var dead = IsDeadCell(g.Code, c.Key) && v == 0;   // [GN-TEXT] ô quy trình không bao giờ ghi vào (có số thì vẫn hiện để lộ ra)
         var cls = $"gn-num {(first ? "gn-gl" : "")} {c.Css} {(isNeg ? "gn-neg" : "")} {(changed ? "gn-chg" : "")} {(dead ? "gn-dead" : "")} {(_showFormula && prev == null ? "gn-click" : "")} {(isActive ? "gn-active" : "")}";
         <td class="@cls" title="@(dead ? DeadCellTip(g.Code, c.Key) : null)" @onclick:stopPropagation @onclick="() => { if (prev == null) OpenExplain(row, g, c.Key); }">
-            @(v == 0 ? (c.Band == "" ? "0" : "") : v.ToString("0.##"))
+            @if (tnc is { Count: > 0 })
+            {
+                @* [THEONC-NC] "0 + 15 theo NC3": số Hàng mới + từng NC (không cộng gộp — ô Chưa làm chỉ tính số Hàng mới) *@
+                <span class="text-nowrap">@v.ToString("0.##")</span>
+                @foreach (var (tn, tq) in tnc)
+                {
+                    <span class="text-nowrap" style="color:#495057" title="Hàng Gia công giao theo NC (máy loại trừ) — ngoài ô Hàng mới, không vào Chưa làm; tính vào Tồn">@(" + " + tq.ToString("0.##") + " theo " + (tn == "" ? "NC" : tn))</span>
+                }
+            }
+            else
+            {
+                @(v == 0 ? (c.Band == "" ? "0" : "") : v.ToString("0.##"))
+            }
             @if (prev == null && g.IsKho && c.Key == "NhanLoiXl" && _myEditGroups.Contains(HandoverService.BuGroup) && HandoverLedgerService.BuCases(row).Count > 0)
             {
                 @* [N19-BU-NUT 2026-11-26] mockup TH1 bước 2: nút "Nhận phôi bù" ở cột Nhận của Kho (trước: mục "Khách gửi bù" trong form Giao) *@
@@ -1304,6 +1365,21 @@ else
                 @* [N21-NGW 2026-11-25] NG ở WTS chưa báo lỗi (WTS không tự sinh mã vụ) — mockup TH10 "sổ KCS hiện dòng NG chưa báo lỗi" *@
                 <span class="d-block text-nowrap" style="font-size:9.5px;color:#b02a37" title="NG ghi ở WTS, chưa báo lỗi: tính vào Tồn, chưa giao đi được — báo lỗi ở form Giao / xử lý hàng (Hàng lỗi → NG ở WTS chưa báo lỗi)">NG chưa báo lỗi @NgCb(row, g).ToString("0.##")</span>
             }
+            @if (c.Key == "Ton")
+            {
+                @* [THEONC-NC] hàng giao theo NC nhóm đang giữ, tách theo NC (tính vào Tồn) — biết hàng đang ở NC nào *@
+                @foreach (var (tn, tq) in g.GiuTheoNc())
+                {
+                    <span class="d-block text-nowrap" style="font-size:9.5px;color:#495057" title="Hàng Gia công giao theo NC (máy loại trừ) đang làm ở @(tn == "" ? "NC loại trừ" : tn): tính vào Tồn, làm xong trả về Gia công">đang ở @(tn == "" ? "NC" : tn): @tq.ToString("0.##")</span>
+                }
+            }
+            @if (c.Key == "Ton" && g.LoiGiu > 0)
+            {
+                @* [TON-HANGLOI 2026-12-12] phần Tồn là hàng lỗi bộ phận đang giữ (ô Hàng lỗi) — vd lỗi lúc nhận bên nhận không nhận, ở lại bên giao: cột Nhận / Giao không hiện
+                   chiếc đó nên Tồn trông như hàng tốt. Chỉ hiển thị. Nguồn: KHÁCH 12/12 (Google Sheet test giao nhận, TH3 cột L — PO 0004629617 Kho Tồn 5 "nhìn như 5 hàng mới tốt,
+                   nhưng giao thì phải chọn ô hàng lỗi"); HÙNG 12/12 14:16 "hiểu thì sửa luôn". *@
+                <span class="d-block text-nowrap" style="font-size:9.5px;color:#b02a37" title="Hàng lỗi bộ phận đang giữ (ô Hàng lỗi): tính vào Tồn, không phải hàng tốt — giao đi / sửa ở form Giao / xử lý hàng → Hàng lỗi">hàng lỗi @g.LoiGiu.ToString("0.##")</span>
+            }
             @if (c.Key == "Ton" && g.XlGiu > 0)
             {
                 @* [SUA-XL-GIU 2026-11-10] hàng đã sửa (KCS xác nhận) chờ giao về nơi phát hiện — không ghi WTS số lượng *@
@@ -1312,10 +1388,8 @@ else
             @if (c.Key == "Ton" && prev == null)
             {
                 <div class="d-flex gap-1 justify-content-center flex-wrap">
-                    @if (g.NhanLamHo > 0 || g.GiaoLamHo > 0)
-                    {
-                        <span class="badge bg-secondary gn-badge" title="Giao theo NC (máy loại trừ) — ngoài 8 ô Excel: nhận @g.HienNhanLamHo.ToString("0.##") · giao @g.HienGiaoLamHo.ToString("0.##") · tồn @g.LamHoGiu.ToString("0.##")">theo NC@(g.LamHoGiu != 0 ? " " + g.LamHoGiu.ToString("0.##") : "")</span>   @* [PH1112-THEONC-SO 2026-12-11] khách hỏi 11/12 (PO 0003854274: HTSP Tồn 20 mà cột Nhận chỉ Hàng sửa 5) — huy hiệu ghi kèm số hàng giao theo NC đang giữ (Tồn theo NC), chỉ hiển thị. Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37 *@
-                    }
+                    @* [THEONC-NC 2026-12-12] huy hiệu "theo NC n" (PH1112-THEONC-SO 11/12) bỏ — khách 11/12 "thấy cứ thiếu, ko thể hiện SL"; nay số nằm trong ô Nhận / Giao · Hàng mới
+                       + dòng "đang ở NC k" dưới Tồn (bên dưới). Nguồn: KHÁCH 12/12 09:05 (Câu hỏi 4 chọn B + ghi NC); HÙNG 12/12 13:04. *@
                     @if (g.PendingToIssue > 0)
                     {
                         <span class="badge bg-primary gn-badge" title="@g.PendingToIssue phiếu nhóm này giao chưa được nhận">⬆@g.PendingToIssue</span>
@@ -1777,6 +1851,7 @@ else
         _explain    = e;
         _explainPo  = $"{row.PlanNo} · {row.PurchaseOrder} · {row.PartNo}";
         _explainKey = $"{row.KhPlanDetailId}|{g.Code}|{colKey}";
+        SetExplainTnc(g, colKey);   // [THEONC-GIAITHICH]
     }
 
     void OpenBalance(LedgerRow row)
@@ -1785,6 +1860,7 @@ else
         _explain    = row.BalanceExplain;
         _explainPo  = $"{row.PlanNo} · {row.PurchaseOrder} · {row.PartNo}";
         _explainKey = $"{row.KhPlanDetailId}|PO|balance";
+        SetExplainTnc(null, "");   // [THEONC-GIAITHICH]
     }
 
     void RefreshExplain()
@@ -1793,12 +1869,13 @@ else
         if (parts.Length != 3 || !int.TryParse(parts[0], out var id)) { CloseExplain(); return; }
         var row = _rows.FirstOrDefault(r => r.KhPlanDetailId == id);
         if (row == null) { CloseExplain(); return; }
-        if (parts[1] == "PO") { _explain = row.BalanceExplain; return; }
+        if (parts[1] == "PO") { _explain = row.BalanceExplain; SetExplainTnc(null, ""); return; }
         var g = row.G(parts[1]);
         _explain = g.Explains.TryGetValue(parts[2], out var e) ? e : null;
+        SetExplainTnc(_explain == null ? null : g, parts[2]);   // [THEONC-GIAITHICH]
     }
 
-    void CloseExplain() { _explain = null; _explainKey = ""; }
+    void CloseExplain() { _explain = null; _explainKey = ""; SetExplainTnc(null, ""); }
 
     // =================================================================
     // [GN-FORM1 2026-11-05] Form "Giao / xử lý hàng" (GiaoXuLyModal) thay modal Giao cũ (ô Excel + mục Khác).

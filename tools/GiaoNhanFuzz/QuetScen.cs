@@ -301,6 +301,9 @@ public static class QuetScen
             Ok(QuetSo.RangBuocCore.Consts(typeof(NgOrigin)).OrderBy(x => x).SequenceEqual(new[] { "BAOLOI", "NHAN", "NHANLOI", "TRALOI", "WTS", "WTSBL" })
                && QuetSo.RangBuocCore.Consts(typeof(HandoverCell), QuetSo.RangBuocCore.CellChiTrongSo).OrderBy(x => x).SequenceEqual(new[] { "LOI", "LOIV", "MOI", "SUA", "XL", "XLBU" }),
                "Q7c giá trị lấy bằng phản chiếu hằng code (NgOrigin 6, HandoverCell 6 ô ghi DB) — gói sau thêm hằng mới thì bộ thử tự có");
+            // [ACT-SL-VU 2026-12-12] cột mới WorkerActivityLogs.Qty (SQL 27): thử NULL + số nguyên ≥ 1
+            Ok(Has("CK_WorkerActivityLogs_Qty", (object?)null) && Has("CK_WorkerActivityLogs_Qty", 1),
+               "Q7e [ACT-SL-VU] có phép thử CK_WorkerActivityLogs_Qty (NULL · 1)");
             var t0 = l.First(t => t.RangBuoc == "CK_HandoverTransactions_FromGroupCode");
             var q = QuetSo.RangBuocCore.Sql("([FromGroupCode]<>[ToGroupCode])", t0);
             Ok(q == "SELECT COUNT(*) FROM (VALUES (@p0, @p1)) x([FromGroupCode], [ToGroupCode]) WHERE NOT (([FromGroupCode]<>[ToGroupCode]))" && l.Count >= 151

@@ -99,6 +99,10 @@ async def main():
 
         print("[A3] Lịch sử phiếu")
         await pg.reload(); await pg.wait_for_timeout(4000)
+        # [TON-HANGLOI 12/12] khách 12/12 (TH3 cột L): Kho Tồn 3 trông như hàng tốt → dưới Tồn ghi "hàng lỗi 3"
+        import re as _re
+        tk = [_re.sub(r"\s+", " ", (await x.inner_text())).strip() for x in await row(pg, po).locator("td.gn-num").all()]
+        ok(len(tk) >= 10 and tk[9].startswith("3") and "hàng lỗi 3" in tk[9], "A30 [TON-HANGLOI] ô Tồn Kho '3 · hàng lỗi 3' (không trông như 3 hàng tốt)", tk[:12])
         await row(pg, po).locator("button[title='Lịch sử phiếu']").first.click(); await pg.wait_for_timeout(1800)
         lt = await modal(pg).inner_text()
         ok("không nhận" in lt and "phiếu trả" not in lt.lower().replace("không lập phiếu trả", ""), "A31 Lịch sử: lần nhận ghi 'không nhận', không có phiếu trả", lt[:1500])

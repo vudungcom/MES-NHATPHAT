@@ -28,6 +28,35 @@ public static class HienCheck
                 if (tuGiu > Math.Max(0, g.XlGiu))
                     bad.Add($"{g.Code}: phần mình sửa còn giữ {tuGiu} > Tồn hàng lỗi đã xử lý {g.XlGiu}");
             }
+            {   // [THEONC-NC 2026-12-12] số theo NC tách theo đoạn (chỉ hiển thị): tổng từng NC = ô tổng (Nhận / Giao theo NC, Tồn hàng giao theo NC) — không lệch, không rơi vào nhánh dự phòng
+                decimal R(params string[] ks) => g.TheoNcRaw.Values.Sum(d => ks.Sum(k => d.TryGetValue(k, out var v) ? v : 0m));
+                var rn = R("nhSend", "nhRet", "knN:NhanLamHo", "knT:NhanLamHo", "knS:NhanLamHo");
+                var rg = R("ghSend", "ghRet", "knN:GiaoLamHo", "knT:GiaoLamHo", "knS:GiaoLamHo");
+                var rh = R("nhSend") - R("ghRet", "glLamHo", "glLhKho");
+                if (rn != g.HienNhanLamHo) bad.Add($"{g.Code}: Nhận theo NC tách theo NC tổng {rn} ≠ ô {g.HienNhanLamHo}");
+                if (rg != g.HienGiaoLamHo) bad.Add($"{g.Code}: Giao theo NC tách theo NC tổng {rg} ≠ ô {g.HienGiaoLamHo}");
+                if (rh != g.LamHoGiu) bad.Add($"{g.Code}: hàng theo NC đang giữ tách theo NC tổng {rh} ≠ {g.LamHoGiu}");
+                if (g.TheoNcRaw.Keys.Any(k => k != "" && !row.LamHoRuns.Any(r => HandoverLedgerService.TncLabel(r) == k))) bad.Add($"{g.Code}: nhãn NC không thuộc đoạn nào ({string.Join(",", g.TheoNcRaw.Keys)})");
+                if (row.LamHoRuns.Count == 1 && g.TheoNcRaw.ContainsKey("")) bad.Add($"{g.Code}: PO 1 đoạn máy loại trừ mà có số theo NC không gán được NC");
+                // [THEONC-NC rà độc lập Trung 1] Workflow ON + mọi đoạn có Taro (giao chỉ từ NC nguồn của đoạn, trả chỉ vào NC sau đoạn): số theo NC phải gán ĐÚNG đoạn —
+                //   không có phần "không rõ NC", không NC nào đang giữ âm (trước: trả lỗi hàng làm hộ ở PO 2 đoạn rơi vào "" → "đang ở NC: -7")
+                if (row.ApplyWorkflow && row.LamHoRuns.Count > 0 && row.LamHoRuns.All(r => r.HasTaro))
+                {
+                    if (g.TheoNcRaw.ContainsKey("")) bad.Add($"{g.Code}: Workflow ON, đoạn có Taro mà có số theo NC không gán được NC ({string.Join(" ", g.TheoNcRaw[""].Select(x => x.Key + "=" + x.Value))})");
+                    foreach (var (nk, d) in g.TheoNcRaw)
+                    {
+                        decimal V(string k) => d.TryGetValue(k, out var v) ? v : 0m;
+                        if (V("nhSend") - V("ghRet") - V("glLamHo") - V("glLhKho") < 0) bad.Add($"{g.Code}: hàng theo NC đang giữ ở {nk} âm");
+                    }
+                }
+                foreach (var (ten, l) in new[] { ("Nhận", g.NhanTheoNc()), ("Giao", g.GiaoTheoNc()), ("đang giữ", g.GiuTheoNc()) })
+                {   // [THEONC-NC rà độc lập] danh sách hiển thị: không mục âm, không lẫn "không rõ NC" với mục có NC (mọi lúc, cả OFF / dữ liệu lệch đoạn)
+                    if (l.Any(x => x.Qty < 0) || l.Count > 1 && l.Any(x => x.Nc == "")) bad.Add($"{g.Code}: {ten} theo NC hiện mục âm / lẫn không rõ NC ({string.Join(" ", l.Select(x => x.Nc + "=" + x.Qty))})");
+                    // Workflow ON + mọi đoạn có Taro: số đều gán đúng đoạn → không được rơi vào nhánh dự phòng (1 mục không rõ NC)
+                    if (row.ApplyWorkflow && row.LamHoRuns.Count > 0 && row.LamHoRuns.All(r => r.HasTaro) && !g.TheoNcRaw.ContainsKey("") && l.Any(x => x.Nc == ""))
+                        bad.Add($"{g.Code}: {ten} theo NC hiện không số NC dù số đều có NC ({string.Join(" ", l.Select(x => x.Nc + "=" + x.Qty))})");
+                }
+            }
             if (g.KnNhanTong != g.KnGiaoTong)   // [TH23-KN] mỗi khoản hiển thị cân trong nhóm
                 bad.Add($"{g.Code}: phần hiển thị lỗi lúc nhận lệch Nhận {g.KnNhanTong} ≠ Giao {g.KnGiaoTong}");
             foreach (var (k, v) in new (string, decimal)[] { ("NhanMoi", g.HienNhanMoi), ("NhanLoi", g.HienNhanLoi), ("NhanSua", g.HienNhanSua), ("GiaoMoi", g.HienGiaoMoi),   // [TH23-KN] + 4 ô

@@ -1,0 +1,3 @@
+﻿[PH1112C-RANGBUOC] Thử ràng buộc CHECK trên DB MES (chỉ đọc) với mọi giá trị code ghi: 153 phép · CHO 153 · CHAN 0 · KHÔNG CÓ RÀNG BUỘC 0 · LỖI THỬ 0 · CHECK ĐANG TẮT 0
+  (chỉ để biết) CHECK khác trên các bảng này, không phải giá trị code: CHK_HandoverReceive_Qty, CHK_HandoverTx_QtyIssued, CK_HandoverNgReports_Qty, CK_HandoverRepairResults_Qty, CK_HandoverTransactions_QtyClosed, CK_HandoverTransactions_SourceReceive_NgReturn, CK_WtsProductionLogs_EndAfterStart, CK_WtsProductionLogs_QtyNonNegative
+KẾT QUẢ RÀNG BUỘC: ĐẠT

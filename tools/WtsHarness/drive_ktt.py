@@ -108,9 +108,15 @@ async def main():
 
         print("[T3] bảng Gia công — từng NC")
         await pg.goto(BASE + "/handover"); await pg.wait_for_timeout(5000)
-        # [PH1112-THEONC-SO 2026-12-11] khách hỏi 11/12: huy hiệu "theo NC" ghi kèm số hàng giao theo NC đang giữ (HTSP giữ 5)
+        # [THEONC-NC 2026-12-12] (thay PH1112-THEONC-SO) khách 12/12 chọn cách B + ghi NC: huy hiệu "theo NC n" bỏ; HTSP Nhận · Hàng mới "0 + 6 theo NC01"
+        #   (harness kiểu phiếu trả cũ: chiếc NG lúc nhận tính nhận rồi trả — Giao · Hàng lỗi 1), Gia công Giao · Hàng mới "… + 6 theo NC01"
+        #   (Kho giao thẳng Taro: Gia công tính giao theo NC ngay), HTSP Tồn "đang ở NC01: 5"
+        import re as _re
+        tt = [_re.sub(r"\s+", " ", (await x.inner_text())).strip() for x in await row(pg).locator("td.gn-num").all()]
+        gcC, htC = tt[10:22], tt[22:34]
         bd = [(await x.inner_text()).strip() for x in await row(pg).locator("span.gn-badge", has_text="theo NC").all()]
-        ok("theo NC 5" in bd, "T30 huy hiệu HTSP 'theo NC 5' (Tồn theo NC); nhóm không giữ thì chỉ 'theo NC'", bd)
+        ok(bd == [] and len(htC) == 12 and htC[0] == "0 + 6 theo NC01" and htC[6] == "1" and "đang ở NC01: 5" in htC[-1] and gcC[5].endswith("+ 6 theo NC01"),
+           "T30 [THEONC-NC] HTSP Nhận · Hàng mới '0 + 6 theo NC01', Giao · Hàng lỗi 1, Tồn 'đang ở NC01: 5'; Gia công Giao · Hàng mới '… + 6 theo NC01'; không còn huy hiệu 'theo NC'", [bd, gcC, htC])
         st = []
         try:
             await expand(pg); st = await gc_steps(pg)

@@ -573,6 +573,7 @@ public DbSet<KhPlanRouteSnapshotMachiningTiming> KhPlanRouteSnapshotMachiningTim
 
         // ==== WorkerActivityLog ====
         mb.Entity<WorkerActivityLog>().HasKey(x => x.ActivityLogId);
+        mb.Entity<WorkerActivityLog>().Property(x => x.Qty).HasPrecision(10, 2);   // [ACT-SL-VU] SQL 27
         mb.Entity<WorkerActivityLog>()
             .HasIndex(x => new { x.WorkerId, x.WorkDate });
         mb.Entity<WorkerActivityLog>()

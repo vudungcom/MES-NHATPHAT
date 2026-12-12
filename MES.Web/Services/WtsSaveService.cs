@@ -1704,6 +1704,8 @@ namespace MES.Web.Services
             public string?  Notes             { get; set; }
             public int?     RefKhPlanDetailId { get; set; }
             public long?    NgCaseId          { get; set; }
+            /// <summary>[ACT-SL-VU 2026-12-12] Số chiếc sửa trong khoảng giờ (chỉ khi có PO + vụ) — null = việc chung.</summary>
+            public decimal? Qty               { get; set; }
             // [ML17-XN 2026-11-01] Ca đang chọn trên trang + khoảng nghỉ dòng chạm (phút làm thông). WorkerActivityLogs không có cột ca:
             //   ca + giờ nghỉ lúc lưu chép vào WtsBreakWorkLogs (trước: phút của dòng tính theo ca ĐANG CHỌN mỗi lần mở trang).
             public int?     CaId              { get; set; }
@@ -1713,6 +1715,51 @@ namespace MES.Web.Services
         }
 
         public const int ActivityNotesMax = 500;
+
+        // ════════════════════════════════════════════════════════════════════════════
+        // [ACT-SL-VU 2026-12-12] Dòng 17 — "Việc không ra sản phẩm" sửa hàng có PO: bắt buộc mã vụ + Số lượng; danh sách PO / mã vụ chỉ cái
+        //   bộ phận mình ĐANG GIỮ hàng lỗi (ô Hàng lỗi + Hàng sửa — 2 ô "Sửa tại bộ phận mình" lấy hàng); Số lượng mỗi lần ≤ số chiếc của vụ
+        //   bộ phận đang giữ. Workflow OFF: vượt số đang giữ chỉ cảnh báo, vẫn lưu (như luật khác). Số lượng chỉ để tra cứu — không vào sổ.
+        //   Bộ phận của dòng = nhóm WTS của mã CV (WTS tiêu chuẩn → Cấu hình nhóm) ∩ nhóm WTS của người làm (Admin: mọi nhóm của mã);
+        //   mã thuộc nhiều nhóm → lấy nhóm giữ nhiều nhất của vụ. Dòng sửa lại giữ nguyên PO + vụ + Số lượng (vd dòng ghi trước bản này,
+        //   chỉ sửa giờ / ghi chú) → không kiểm lại (hàng đã rời ô sau khi sửa đạt / giao đi).
+        //   CHƯA LÀM (chờ khách Câu hỏi 6): chặn CỘNG DỒN số đã ghi của vụ, "ghi đủ mới giao".
+        //   Nguồn: KHÁCH 12/12 (Câu hỏi 2 chọn A "giới hạn SL = SL bộ phận đang giữ", Câu hỏi 3 chọn A "giới hạn số Order và mã vụ bộ phận có hàng
+        //   đang giữ"); HÙNG 12/12 14:25 chuyển, 15:07 "trong khi chờ thì code các phần khác".
+        // ════════════════════════════════════════════════════════════════════════════
+        public const string ActQtyNoPo = "Số lượng chỉ ghi khi sửa hàng có PO + mã vụ — việc chung để trống ô Số lượng.";
+        public static string ActNeedCase => $"Có chọn PO thì phải chọn {NgCaseNo.Term} đang sửa (chỉ {NgCaseNo.Term} bộ phận bạn đang giữ) — việc chung thì để trống ô PO.";
+        public const string ActNeedQty = "Nhập Số lượng chiếc sửa trong khoảng giờ này.";
+        public const string ActQtyPos = "Số lượng phải lớn hơn 0.";
+
+        /// <summary>[ACT-SL-VU] Bộ phận của dòng việc: nhóm của mã CV ∩ nhóm của người làm (Admin, hoặc không giao nhau: mọi nhóm của mã).</summary>
+        public static List<string> ActGroups(IEnumerable<string> codeGroups, bool workerAdmin, IEnumerable<string> workerGroups)
+        {
+            var cg = codeGroups.Where(g => HandoverLedgerService.GroupCodes.Contains(g)).Distinct().ToList();
+            if (workerAdmin) return cg;
+            var both = cg.Where(workerGroups.Contains).ToList();
+            return both.Count > 0 ? both : cg;
+        }
+
+        /// <summary>[ACT-SL-VU] Số chiếc của vụ <paramref name="caseId"/> bộ phận đang giữ (ô Hàng lỗi + Hàng sửa); nhiều nhóm → nhóm giữ nhiều nhất.</summary>
+        public static (decimal Qty, string Group) ActVuGiu(LedgerRow row, long caseId, IReadOnlyCollection<string> groups)
+        {
+            (decimal Qty, string Group) best = (0m, groups.FirstOrDefault() ?? "");
+            foreach (var g in groups)
+            {
+                var q = row.CaseHeld(caseId, g, HandoverCell.Loi) + row.CaseHeld(caseId, g, HandoverCell.Sua);
+                if (q > best.Qty) best = (q, g);
+            }
+            return best;
+        }
+
+        /// <summary>[ACT-SL-VU] Các vụ (có mã) bộ phận đang giữ của 1 PO → số đang giữ.</summary>
+        public static Dictionary<long, decimal> ActCasesHeld(LedgerRow row, IReadOnlyCollection<string> groups)
+            => row.Cases.Keys.Where(id => id > 0).Select(id => (id, q: ActVuGiu(row, id, groups).Qty)).Where(x => x.q > 0).ToDictionary(x => x.id, x => x.q);
+
+        /// <summary>[ACT-SL-VU] Chữ tên bộ phận (1 hoặc nhiều nhóm).</summary>
+        public static string ActGroupText(IReadOnlyCollection<string> groups)
+            => groups.Count == 0 ? "Bộ phận của bạn" : string.Join(" / ", groups.Select(HandoverLedgerService.GroupLabel));
         // [ACT-SUA-CU 2026-11-20] gói nhỏ G25-GHI-NHO R-03: "Việc không ra sản phẩm" ngày cũ / của người khác sửa được bằng quyền cao hơn như dòng WTS (Gói 25 L7):
         //   Admin / Sửa WTS_MASTER + lý do 3–150; dòng mới GIỮ người làm + ngày; khoá + kiểm trùng giờ theo người làm gốc; VoidReason "Sửa lại (quyền cao hơn): …";
         //   không cần quyền nhóm của mã (B1); ca giờ nghỉ = ca đã lưu ở khoảng nghỉ dòng gốc (R-10). Không số lượng, không đụng sổ.
@@ -1820,6 +1867,38 @@ namespace MES.Web.Services
                 && !await _db.NgCases.AsNoTracking().AnyAsync(c => c.NgCaseId == req.NgCaseId.Value && c.KhPlanDetailId == req.RefKhPlanDetailId!.Value))
                 return Fail($"{NgCaseNo.TermCap} {NgCaseNo.Format(req.NgCaseId.Value)} không thuộc PO đã chọn — chọn lại.");
 
+            // [ACT-SL-VU 2026-12-12] PO → bắt buộc vụ + Số lượng; Số lượng ≤ số chiếc của vụ bộ phận đang giữ (Workflow OFF: chỉ cảnh báo)
+            var qty = req.Qty;
+            if (qty != null)
+            {
+                if (QtyRule.CheckWhole(qty.Value) is string _eQw) return Fail(_eQw);
+                if (qty.Value <= 0) return Fail(ActQtyPos);
+                if (req.RefKhPlanDetailId == null) return Fail(ActQtyNoPo);
+            }
+            string? actOffWarn = null;
+            bool _giuNguyen = _oldA != null && _oldA.RefKhPlanDetailId == req.RefKhPlanDetailId && _oldA.NgCaseId == req.NgCaseId && _oldA.Qty == qty
+                && string.Equals((_oldA.WtsCode ?? "").Trim(), task.TaskCode.Trim(), StringComparison.OrdinalIgnoreCase);   // rà độc lập L1: đổi mã CV = có thể đổi bộ phận → kiểm lại
+            if (req.RefKhPlanDetailId != null && !_giuNguyen)
+            {
+                if (req.NgCaseId == null) return Fail(ActNeedCase);
+                if (qty == null) return Fail(ActNeedQty);
+                var _lr = await _ledger.GetLedgerForDetailAsync(req.RefKhPlanDetailId.Value);
+                if (_lr == null) return Fail("PO đã chọn không còn trong Kế hoạch — chọn lại.");
+                var _codeGroups = await _db.WtsCategoryGroupMappings.AsNoTracking().Where(m => m.CategoryCode == task.CategoryCode).Select(m => m.ProcessGroup).ToListAsync();
+                var _wgW = cuA && worker != req.UserId ? await PermCheck.WtsProcessGroupsAsync(_db, worker) : wg;   // [ACT-SUA-CU] dòng người khác: nhóm của người làm
+                var _grps = ActGroups(_codeGroups, _wgW?.IsAdmin ?? false, _wgW?.Groups ?? new HashSet<string>());
+                var (_held, _hg) = ActVuGiu(_lr, req.NgCaseId.Value, _grps);
+                if (qty.Value > _held)
+                {
+                    var _no = NgCaseNo.Format(req.NgCaseId.Value);
+                    var _msg = _held <= 0
+                        ? $"{ActGroupText(_grps)} không giữ chiếc nào của {NgCaseNo.Term} {_no} (ô Hàng lỗi / Hàng sửa) — chỉ ghi giờ sửa cho {NgCaseNo.Term} bộ phận mình đang giữ."
+                        : $"{NgCaseNo.TermCap} {_no}: {HandoverLedgerService.GroupLabel(_hg)} đang giữ {_held:0.##} chiếc — Số lượng tối đa {_held:0.##}.";
+                    if (_lr.ApplyWorkflow) return Fail(_msg);
+                    actOffWarn = $"PO {_lr.PurchaseOrder} · " + _msg + OffWarnTail;
+                }
+            }
+
             await using var trx = await _db.Database.BeginTransactionAsync();
             // Khoá theo người nhập: 2 tab cùng lưu không lọt trùng giờ (LockOwner = Transaction, nhả khi Commit / Rollback)
             // [ACT-SUA-CU] sửa dòng người khác: khoá thêm người làm gốc, tăng dần theo id (như SaveGroupOnceAsync)
@@ -1884,6 +1963,7 @@ namespace MES.Web.Services
                 Notes             = notes,
                 RefKhPlanDetailId = req.RefKhPlanDetailId,
                 NgCaseId          = req.NgCaseId,
+                Qty               = qty,   // [ACT-SL-VU]
                 CreatedAt         = DateTime.Now,
                 IsVoided          = false,
             };
@@ -1913,6 +1993,7 @@ namespace MES.Web.Services
             }
             _db.ChangeTracker.Clear();
             result.Ok = true;
+            if (actOffWarn != null) result.Warnings.Add(actOffWarn);   // [ACT-SL-VU] Workflow OFF: chỉ cảnh báo, sau Commit
             return result;
         }
 

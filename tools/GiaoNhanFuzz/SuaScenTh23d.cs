@@ -337,5 +337,192 @@ public static partial class SuaScen
                "Gia công sửa lại: vẫn @XONG (vụ không sinh từ lần \"không nhận\" trên phiếu Hàng mới của Gia công) — đáp án độc lập cùng",
                $"{tg} · đáp án {FormHelp.ExpectRepairTarget(db, 1, vu, "GC", false)}");
         }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[K29] [THEONC-NC] Câu hỏi 4 (PO 0003854274, khách chọn cách B + ghi NC): hàng Gia công giao theo NC (Taro làm NC03) tách theo NC — Gia công Giao · Hàng mới \"0 + 15 theo NC03\", HTSP Nhận \"0 + 15 theo NC03\", Tồn \"đang ở NC03: 15\"; trả 15 về NC04 → HTSP Giao \"0 + 15 theo NC03\", Gia công Nhận \"20 + 15 theo NC03\"");
+        {
+            WtsSvcHelp.Reset();
+            var db = new AppDbContext(); ChuoiHelp.SeedBase(db, exclH04: true); TaroScen.SeedGopN21(db);
+            var pid = await TaroScen.BuildLamHoPartN21(db, "P-TNC");
+            var det = (await ChuoiHelp.CreateKhAsync(db, pid, "P-TNC", new decimal[] { 20 }, "PO-TNC"))[0];
+            var svc = new HandoverService(db); var led = new HandoverLedgerService(db); const int U = ChuoiHelp.Admin;
+            var k0 = await new KhoVatLieuService(db, new UserService(null)).SaveKhoInputAsync(det, DateTime.Now, 20, "OVL", "A1", null, null, null, "nhan phoi", U);
+            var i1 = await svc.IssueByCellAsync(det, "KHO", "GC", 20, U, "MOI", false, "MOI");
+            var r1 = await svc.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 20, 0, null, U);
+            var w1 = await WtsSvcHelp.SaveAsync(db, det, "GC", "NC01", null, 20, 0, U);
+            var w2 = await WtsSvcHelp.SaveAsync(db, det, "GC", "NC02", null, 20, 0, U);
+            var hs = await svc.IssueSpecialAsync(det, "GC", "HTSP", 15, U, HandoverPurpose.HelpSend, "NC02", null, "lam ho taro NC3");
+            var hr = await svc.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 15, 0, null, U);
+            var a = (await led.GetLedgerForDetailAsync(det))!;
+            static string Tx(List<(string Nc, decimal Qty)> l) => string.Join(" ", l.Select(x => $"+{x.Qty:0.##} {x.Nc}"));
+            Ok(k0.Success && i1.Ok && r1.Ok && w1.Ok && w2.Ok && hs.Ok && hr.Ok, "Dựng: phôi 20 → Gia công NC01, NC02 OK 20 → giao theo NC từ NC02 cho HTSP 15, HTSP nhận 15",
+               $"{k0.Error} {i1.Error} {r1.Error} {w1.Err} {w2.Err} {hs.Error} {hr.Error}");
+            Ok(Tx(a.G("GC").GiaoTheoNc()) == "+15 NC03" && a.G("GC").HienGiaoMoi == 0 && Tx(a.G("HTSP").NhanTheoNc()) == "+15 NC03" && a.G("HTSP").HienNhanMoi == 0
+               && Tx(a.G("HTSP").GiuTheoNc()) == "+15 NC03" && a.G("HTSP").Ton == 15 && a.G("GC").NhanTheoNc().Count == 0 && HienCheck.Bad(a).Count == 0,
+               "Gia công Giao · Hàng mới \"0 + 15 theo NC03\"; HTSP Nhận · Hàng mới \"0 + 15 theo NC03\", Tồn 15 \"đang ở NC03: 15\"; Gia công Nhận chưa có theo NC",
+               $"GC giao {Tx(a.G("GC").GiaoTheoNc())} · HTSP nhận {Tx(a.G("HTSP").NhanTheoNc())} giữ {Tx(a.G("HTSP").GiuTheoNc())} Tồn {a.G("HTSP").Ton} · {string.Join(" | ", HienCheck.Bad(a))}");
+            foreach (var c in new[] { "2T", "3T", "3T1", "3T2", "3T3" }) await WtsSvcHelp.SaveAsync(db, det, "TARO", null, c, 15, 0, U, stepNc: "3");
+            var rt = await svc.IssueSpecialAsync(det, "HTSP", "GC", 15, U, HandoverPurpose.HelpReturn, null, "NC04", "tra ve NC4");
+            var b = (await led.GetLedgerForDetailAsync(det))!;
+            Ok(rt.Ok && Tx(b.G("HTSP").GiaoTheoNc()) == "+15 NC03" && b.G("HTSP").GiuTheoNc().Count == 0 && b.G("GC").NhanTheoNc().Count == 0 && b.G("GC").ChoNhan == 15,
+               "HTSP trả 15 về NC04 (chưa nhận): HTSP Giao · Hàng mới \"0 + 15 theo NC03\", hết \"đang ở\"; Gia công Nhận chưa có (chờ nhận 15)",
+               $"{rt.Error} · HTSP giao {Tx(b.G("HTSP").GiaoTheoNc())} giữ {Tx(b.G("HTSP").GiuTheoNc())} · GC nhận {Tx(b.G("GC").NhanTheoNc())} chờ {b.G("GC").ChoNhan}");
+            var rr = await svc.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 15, 0, null, U);
+            var c2 = (await led.GetLedgerForDetailAsync(det))!;
+            Ok(rr.Ok && c2.G("GC").HienNhanMoi == 20 && Tx(c2.G("GC").NhanTheoNc()) == "+15 NC03" && c2.G("GC").Ton == 20 && c2.G("HTSP").Ton == 0 && HienCheck.Bad(c2).Count == 0,
+               "Gia công nhận 15 vào NC04: Nhận · Hàng mới \"20 + 15 theo NC03\" (như mockup B41), Tồn 20 = 20 + 15 − Giao \"0 + 15 theo NC03\"; HTSP Tồn 0",
+               $"{rr.Error} · GC nhận mới {c2.G("GC").HienNhanMoi} theo NC {Tx(c2.G("GC").NhanTheoNc())} Tồn {c2.G("GC").Ton} · {string.Join(" | ", HienCheck.Bad(c2))}");
+            var inp = (await led.GetInputForDetailAsync(det))!;
+            var st = HandoverLedgerService.ComputeSteps(inp);
+            var bb = st.Where(x => x.Row.G("HTSP").NhanTheoNc().Count > 0).Select(x => Tx(x.Row.G("HTSP").NhanTheoNc())).Distinct().ToList();
+            Ok(st.Count > 0 && bb.SequenceEqual(new[] { "+15 NC03" }) && st.All(x => HienCheck.Bad(x.Row).Count == 0), "Dòng B: HTSP Nhận theo NC03 15 ở mọi bước sau lần nhận; số hiển thị cân mọi bước", string.Join(" / ", bb));
+            {   // nhãn NC lấy từ đoạn máy loại trừ (LamHoRuns), không đoán
+                var raw = c2.G("GC").TheoNcRaw;
+                Ok(raw.Keys.All(k => k == "NC03"), "Nhãn NC = đoạn máy loại trừ NC03 (NC05 cùng máy H04 ở cuối chuỗi không phải đoạn)", string.Join(",", raw.Keys));
+            }
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[K30] [THEONC-NC] PO 2 đoạn máy loại trừ (NC02, NC04 trên H04): số theo NC tách đúng từng NC — giao / nhận / trả về / đang giữ");
+        {
+            WtsSvcHelp.Reset();
+            var db = new AppDbContext(); ChuoiHelp.SeedBase(db, exclH04: true); TaroScen.SeedGopN21(db);
+            var pid = await ChuoiHelp.BuildPartAsync(db, "P-TNC2", new ChuoiHelp.Shape { Gc = 0, DongDang = false, DuPhong = false, Taro = 0, Bavia = 0, Rua = 0, Kcs = 1, Pkg = 0, Prep = false });
+            var pm = new PartMachiningService(db); const int U = ChuoiHelp.Admin;
+            foreach (var (nc, m) in new[] { ("NC01", "M1"), ("NC02", "H04"), ("NC03", "M3"), ("NC04", "H04"), ("NC05", "M5") })
+                await pm.AddAsync(pid, new PartMachiningStep { NC = nc, MachineRegistered = m, TimingMachine = m, SetupTime = 10, MachiningTime = 5, InspectionTime = 1, PreparationTime = 2, TrialRunTime = 1 }, U, "tnc");
+            var pt = new PartTaroService(db);
+            await pt.AddAsync(pid, new PartTaroStep { NC = "2", WtsTaskCode = "2T", StepName = "Taro 2T NC2", StandardTime = 1 }, U, "taro");
+            await pt.AddAsync(pid, new PartTaroStep { NC = "4", WtsTaskCode = "3T", StepName = "Taro 3T NC4", StandardTime = 1 }, U, "taro");
+            var det = (await ChuoiHelp.CreateKhAsync(db, pid, "P-TNC2", new decimal[] { 10 }, "PO-TNC2"))[0];
+            var svc = new HandoverService(db); var led = new HandoverLedgerService(db);
+            static string Tx(List<(string Nc, decimal Qty)> l) => string.Join(" ", l.Select(x => $"+{x.Qty:0.##} {x.Nc}"));
+            long Last() => db.HandoverTransactions.List.Last().HandoverTxId;
+            var errs = new List<string>();
+            void E((bool Ok, string Error) r, string w) { if (!r.Ok) errs.Add(w + ": " + r.Error); }
+            var k0 = await new KhoVatLieuService(db, new UserService(null)).SaveKhoInputAsync(det, DateTime.Now, 10, "OVL", "A1", null, null, null, "nhan phoi", U);
+            if (!k0.Success) errs.Add("kho: " + k0.Error);
+            E(await svc.IssueByCellAsync(det, "KHO", "GC", 10, U, "MOI", false, "MOI"), "kho giao");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "gc nhan");
+            var w1 = await WtsSvcHelp.SaveAsync(db, det, "GC", "NC01", null, 10, 0, U); if (!w1.Ok) errs.Add("wts NC01: " + w1.Err);
+            E(await svc.IssueSpecialAsync(det, "GC", "HTSP", 10, U, HandoverPurpose.HelpSend, "NC01", null, "lam ho NC02"), "giao NC02");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "htsp nhan NC02");
+            var t2 = await WtsSvcHelp.SaveAsync(db, det, "TARO", null, "2T", 10, 0, U, stepNc: "2"); if (!t2.Ok) errs.Add("taro NC2: " + t2.Err);
+            E(await svc.IssueSpecialAsync(det, "HTSP", "GC", 10, U, HandoverPurpose.HelpReturn, null, "NC03", "tra ve NC03"), "tra NC03");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "gc nhan NC03");
+            var w3 = await WtsSvcHelp.SaveAsync(db, det, "GC", "NC03", null, 10, 0, U); if (!w3.Ok) errs.Add("wts NC03: " + w3.Err);
+            E(await svc.IssueSpecialAsync(det, "GC", "HTSP", 6, U, HandoverPurpose.HelpSend, "NC03", null, "lam ho NC04"), "giao NC04");
+            E(await svc.ReceiveAsync(Last(), 6, 0, null, U), "htsp nhan NC04");
+            var t4 = await WtsSvcHelp.SaveAsync(db, det, "TARO", null, "3T", 4, 0, U, stepNc: "4"); if (!t4.Ok) errs.Add("taro NC4: " + t4.Err);
+            E(await svc.IssueSpecialAsync(det, "HTSP", "GC", 4, U, HandoverPurpose.HelpReturn, null, "NC05", "tra ve NC05"), "tra NC05");
+            E(await svc.ReceiveAsync(Last(), 4, 0, null, U), "gc nhan NC05");
+            var a = (await led.GetLedgerForDetailAsync(det))!;
+            Ok(errs.Count == 0 && a.LamHoRuns.Select(r => HandoverLedgerService.TncLabel(r)).SequenceEqual(new[] { "NC02", "NC04" }), "Dựng: 2 đoạn NC02 / NC04; giao 10 từ NC01, trả 10 vào NC03; giao 6 từ NC03, trả 4 vào NC05",
+               string.Join(" | ", errs) + " · " + string.Join(",", a.LamHoRuns.Select(r => HandoverLedgerService.TncLabel(r))));
+            Ok(Tx(a.G("GC").GiaoTheoNc()) == "+10 NC02 +6 NC04" && Tx(a.G("HTSP").NhanTheoNc()) == "+10 NC02 +6 NC04"
+               && Tx(a.G("HTSP").GiaoTheoNc()) == "+10 NC02 +4 NC04" && Tx(a.G("GC").NhanTheoNc()) == "+10 NC02 +4 NC04" && Tx(a.G("HTSP").GiuTheoNc()) == "+2 NC04"
+               && HienCheck.Bad(a).Count == 0,
+               "Gia công Giao \"+ 10 theo NC02 + 6 theo NC04\" · HTSP Nhận như vậy · HTSP Giao \"+ 10 theo NC02 + 4 theo NC04\" · Gia công Nhận như vậy · HTSP \"đang ở NC04: 2\"",
+               $"GC giao {Tx(a.G("GC").GiaoTheoNc())} · HTSP nhận {Tx(a.G("HTSP").NhanTheoNc())} · HTSP giao {Tx(a.G("HTSP").GiaoTheoNc())} · GC nhận {Tx(a.G("GC").NhanTheoNc())} · giữ {Tx(a.G("HTSP").GiuTheoNc())} · {string.Join(" | ", HienCheck.Bad(a))}");
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[K33] [THEONC-NC] (đột biến T8) Đoạn máy loại trừ gồm 2 NC liền nhau (NC02 + NC03 trên H04): nhãn \"NC02–NC03\"");
+        {
+            WtsSvcHelp.Reset();
+            var db = new AppDbContext(); ChuoiHelp.SeedBase(db, exclH04: true); TaroScen.SeedGopN21(db);
+            var pid = await ChuoiHelp.BuildPartAsync(db, "P-TNC4", new ChuoiHelp.Shape { Gc = 0, DongDang = false, DuPhong = false, Taro = 0, Bavia = 0, Rua = 0, Kcs = 1, Pkg = 0, Prep = false });
+            var pm = new PartMachiningService(db); const int U = ChuoiHelp.Admin;
+            foreach (var (nc, m) in new[] { ("NC01", "M1"), ("NC02", "H04"), ("NC03", "H04"), ("NC04", "M4") })
+                await pm.AddAsync(pid, new PartMachiningStep { NC = nc, MachineRegistered = m, TimingMachine = m, SetupTime = 10, MachiningTime = 5, InspectionTime = 1, PreparationTime = 2, TrialRunTime = 1 }, U, "tnc");
+            var pt = new PartTaroService(db);
+            await pt.AddAsync(pid, new PartTaroStep { NC = "2", WtsTaskCode = "2T", StepName = "Taro 2T NC2", StandardTime = 1 }, U, "taro");
+            await pt.AddAsync(pid, new PartTaroStep { NC = "3", WtsTaskCode = "3T", StepName = "Taro 3T NC3", StandardTime = 1 }, U, "taro");
+            var det = (await ChuoiHelp.CreateKhAsync(db, pid, "P-TNC4", new decimal[] { 10 }, "PO-TNC4"))[0];
+            var svc = new HandoverService(db); var led = new HandoverLedgerService(db);
+            long Last() => db.HandoverTransactions.List.Last().HandoverTxId;
+            var errs = new List<string>();
+            void E((bool Ok, string Error) r, string w) { if (!r.Ok) errs.Add(w + ": " + r.Error); }
+            await new KhoVatLieuService(db, new UserService(null)).SaveKhoInputAsync(det, DateTime.Now, 10, "OVL", "A1", null, null, null, "nhan phoi", U);
+            E(await svc.IssueByCellAsync(det, "KHO", "GC", 10, U, "MOI", false, "MOI"), "kho giao");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "gc nhan");
+            await WtsSvcHelp.SaveAsync(db, det, "GC", "NC01", null, 10, 0, U);
+            E(await svc.IssueSpecialAsync(det, "GC", "HTSP", 10, U, HandoverPurpose.HelpSend, "NC01", null, "lam ho NC02-NC03"), "giao");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "htsp nhan");
+            var a = (await led.GetLedgerForDetailAsync(det))!;
+            var lb = string.Join(",", a.LamHoRuns.Select(r => HandoverLedgerService.TncLabel(r)));
+            Ok(errs.Count == 0 && lb == "NC02–NC03" && a.G("GC").GiaoTheoNc().SequenceEqual(new[] { ("NC02–NC03", 10m) }) && a.G("HTSP").GiuTheoNc().SequenceEqual(new[] { ("NC02–NC03", 10m) }),
+               "1 đoạn 2 NC: Gia công Giao \"+ 10 theo NC02–NC03\", HTSP \"đang ở NC02–NC03: 10\"",
+               $"{string.Join(" | ", errs)} · đoạn {lb} · GC giao {string.Join(" ", a.G("GC").GiaoTheoNc())} · giữ {string.Join(" ", a.G("HTSP").GiuTheoNc())}");
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[K31] [THEONC-NC] (rà độc lập Trung 2) Workflow OFF, PO 2 đoạn: giao theo NC từ NC03 (đoạn NC04) rồi trả vào NC03 (sau đoạn NC02) → giao / trả lệch đoạn: Tồn hiện 1 số \"đang ở NC\" (không NC âm, không đoán)");
+        {
+            WtsSvcHelp.Reset();
+            var db = new AppDbContext(); ChuoiHelp.SeedBase(db, exclH04: true); TaroScen.SeedGopN21(db);
+            var pid = await ChuoiHelp.BuildPartAsync(db, "P-TNC3", new ChuoiHelp.Shape { Gc = 0, DongDang = false, DuPhong = false, Taro = 0, Bavia = 0, Rua = 0, Kcs = 1, Pkg = 0, Prep = false });
+            var pm = new PartMachiningService(db); const int U = ChuoiHelp.Admin;
+            foreach (var (nc, m) in new[] { ("NC01", "M1"), ("NC02", "H04"), ("NC03", "M3"), ("NC04", "H04"), ("NC05", "M5") })
+                await pm.AddAsync(pid, new PartMachiningStep { NC = nc, MachineRegistered = m, TimingMachine = m, SetupTime = 10, MachiningTime = 5, InspectionTime = 1, PreparationTime = 2, TrialRunTime = 1 }, U, "tnc");
+            var pt = new PartTaroService(db);
+            await pt.AddAsync(pid, new PartTaroStep { NC = "2", WtsTaskCode = "2T", StepName = "Taro 2T NC2", StandardTime = 1 }, U, "taro");
+            await pt.AddAsync(pid, new PartTaroStep { NC = "4", WtsTaskCode = "3T", StepName = "Taro 3T NC4", StandardTime = 1 }, U, "taro");
+            var det = (await ChuoiHelp.CreateKhAsync(db, pid, "P-TNC3", new decimal[] { 10 }, "PO-TNC3", workflow: false))[0];
+            var svc = new HandoverService(db); var led = new HandoverLedgerService(db);
+            static string Tx(List<(string Nc, decimal Qty)> l) => string.Join(" ", l.Select(x => $"+{x.Qty:0.##} {(x.Nc == "" ? "?" : x.Nc)}"));
+            long Last() => db.HandoverTransactions.List.Last().HandoverTxId;
+            var errs = new List<string>();
+            void E((bool Ok, string Error) r, string w) { if (!r.Ok) errs.Add(w + ": " + r.Error); }
+            await new KhoVatLieuService(db, new UserService(null)).SaveKhoInputAsync(det, DateTime.Now, 10, "OVL", "A1", null, null, null, "nhan phoi", U);
+            E(await svc.IssueByCellAsync(det, "KHO", "GC", 10, U, "MOI", false, "MOI"), "kho giao");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "gc nhan");
+            await WtsSvcHelp.SaveAsync(db, det, "GC", "NC01", null, 10, 0, U);
+            var w3 = await WtsSvcHelp.SaveAsync(db, det, "GC", "NC03", null, 10, 0, U); if (!w3.Ok) errs.Add("wts NC03 (OFF): " + w3.Err);
+            E(await svc.IssueSpecialAsync(det, "GC", "HTSP", 10, U, HandoverPurpose.HelpSend, "NC03", null, "OFF giao tu NC03"), "giao");
+            E(await svc.ReceiveAsync(Last(), 10, 0, null, U), "htsp nhan");
+            E(await svc.IssueSpecialAsync(det, "HTSP", "GC", 6, U, HandoverPurpose.HelpReturn, null, "NC03", "tra NC03"), "tra");
+            var a = (await led.GetLedgerForDetailAsync(det))!;
+            var raw = string.Join(" ; ", a.G("HTSP").TheoNcRaw.Select(x => (x.Key == "" ? "?" : x.Key) + ":" + string.Join(",", x.Value.Select(v => v.Key + "=" + v.Value))));
+            Ok(errs.Count == 0 && a.G("HTSP").LamHoGiu == 4 && Tx(a.G("HTSP").GiuTheoNc()) == "+4 ?" && Tx(a.G("HTSP").NhanTheoNc()) == "+10 NC04"
+               && Tx(a.G("HTSP").GiaoTheoNc()) == "+6 NC02" && HienCheck.Bad(a).Count == 0,
+               "Lệch đoạn: HTSP \"đang ở NC: 4\" (1 số — không \"NC04: 10\" + \"NC02: -6\"); Nhận \"+ 10 theo NC04\"; Giao \"+ 6 theo NC02\" (đúng phiếu)",
+               $"{string.Join(" | ", errs)} · raw {raw} · giữ {Tx(a.G("HTSP").GiuTheoNc())} nhận {Tx(a.G("HTSP").NhanTheoNc())} giao {Tx(a.G("HTSP").GiaoTheoNc())} · {string.Join(" | ", HienCheck.Bad(a))}");
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[K32] Ca test khách 12/12 (dòng 19): Kho nhận phôi → phát sinh 1 lỗi BM → nhờ HTSP sửa → sửa chưa đạt, tự trả Kho → Kho tự sửa / XXN KH đạt (có lại phôi) · hoặc Kho trả khách");
+        foreach (var traKhach in new[] { false, true })
+        {
+            WtsSvcHelp.Reset();
+            var db = Seed(); var svc = new HandoverService(db);
+            var a0 = await Check(db, "K32 đầu");
+            var f1 = await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "PHOI"; r.Prev = true; r.Action = HandoverForm.AGiao; r.Purpose = HandoverForm.PNho;
+                                            r.ToGroup = "HTSP"; r.Qty = 1; r.CatId = 1; });
+            var vu = Tx(db).NgCaseId ?? 0;
+            var k1 = await svc.ReceiveAsync(LastTx(db), 1, 0, null, 1);
+            var f2 = await Form(svc, r => { r.Group = "HTSP"; r.Kind = HandoverForm.Loi; r.Pos = "TONSUA"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 0; r.Fail = 1; r.SuaFailTra = true; });
+            var tv = Tx(db);
+            var k2 = await svc.ReceiveAsync(tv.HandoverTxId, 0, 1, null, 1);
+            var b = await Check(db, "K32 HTSP sửa chưa đạt tự trả Kho, Kho nhận");
+            Ok(f1.Ok && k1.Ok && f2.Ok && tv.FromGroupCode == "HTSP" && tv.ToGroupCode == "KHO" && tv.NgCaseId == vu && k2.Ok && b.Cases[vu].HeldAt("KHO", HandoverCell.Loi) == 1
+               && b.G("HTSP").Ton == 0 && b.Cases[vu].Lech == 0 && b.G("KHO").ConGiao == a0.G("KHO").ConGiao - 1,
+               $"{(traKhach ? "B" : "A")}1 nhờ HTSP sửa 1 → sửa chưa đạt, tự trả Kho (cùng vụ) → Kho nhận: Kho giữ 1 lỗi, HTSP Tồn 0, phôi còn −1",
+               $"{f1.Error}|{k1.Error}|{f2.Error}|{k2.Error} · {tv.FromGroupCode}→{tv.ToGroupCode} vụ {tv.NgCaseId} · " + Kn(b.G("KHO")));
+            if (!traKhach)
+            {
+                var f3 = await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 1; });
+                var c = await Check(db, "K32 Kho tự sửa / XXN KH đạt");
+                Ok(f3.Ok && c.G("KHO").ConGiao == a0.G("KHO").ConGiao && c.Cases[vu].HeldAt("KHO", HandoverCell.Loi) == 0 && c.Cases[vu].Lech == 0 && c.G("KHO").Ton == a0.G("KHO").Ton,
+                   "A2 Kho \"Sửa tại bộ phận mình / XXN KH\" đạt 1 → có lại phôi (phôi còn như lúc đầu), vụ hết hàng giữ, cân", f3.Error + " | " + Kn(c.G("KHO")));
+            }
+            else
+            {
+                var f3 = await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AKhach; r.Qty = 1; });
+                var c = await Check(db, "K32 Kho trả khách");
+                Ok(f3.Ok && c.G("KHO").ConGiao == a0.G("KHO").ConGiao - 1 && c.Cases[vu].HeldAt("KHO", HandoverCell.Loi) == 0 && c.Cases[vu].Lech == 0 && c.TraKhach == 1,
+                   "B2 Kho trả khách 1 (XXN KH không đạt) → vụ hết hàng giữ, trả khách 1, phôi còn −1, cân", f3.Error + " | " + Kn(c.G("KHO")));
+            }
+        }
     }
 }

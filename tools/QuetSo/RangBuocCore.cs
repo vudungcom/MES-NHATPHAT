@@ -86,6 +86,9 @@ public static class RangBuocCore
         foreach (var pg in WtsCategoryGroupMappingService.ProcessGroups.Select(x => x.Code)) A("CK_WtsCategoryGroupMappings_ProcessGroup", "ProcessGroup", pg, "WtsCategoryGroupMappingService.ProcessGroups");
         foreach (var a in new[] { "ADD", "EDIT", "DEL", "ON", "OFF" })   // NgCaseService (thêm / sửa / xoá / bật / tắt loại lỗi)
             A("CK_NgCategoryChangeLogs_Action", "Action", a, "NgCaseService Action");
+        // ── [ACT-SL-VU 2026-12-12] WorkerActivityLogs.Qty (SQL 27): việc chung / dòng cũ NULL, giờ sửa có PO + vụ số nguyên ≥ 1 (WtsSaveService chặn ≤ 0 + số lẻ) ──
+        A("CK_WorkerActivityLogs_Qty", "Qty", null, "việc chung / dòng cũ");
+        A("CK_WorkerActivityLogs_Qty", "Qty", 1, "WtsSaveService [ACT-SL-VU] (số nguyên ≥ 1)");
         return l;
     }
 

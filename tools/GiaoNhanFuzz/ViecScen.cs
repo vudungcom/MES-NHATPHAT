@@ -38,8 +38,8 @@ public static class ViecScen
         return db;
     }
 
-    static WtsSaveService.WtsActivityRequest Req(int user, string? code, DateTime s, DateTime e, int? po = null, long? vu = null, string? notes = null, long? edit = null)
-        => new() { UserId = user, WtsCode = code, StartTime = s, EndTime = e, RefKhPlanDetailId = po, NgCaseId = vu, Notes = notes, ActivityLogId = edit, CaId = 1 };
+    static WtsSaveService.WtsActivityRequest Req(int user, string? code, DateTime s, DateTime e, int? po = null, long? vu = null, string? notes = null, long? edit = null, decimal? qty = null)
+        => new() { UserId = user, WtsCode = code, StartTime = s, EndTime = e, RefKhPlanDetailId = po, NgCaseId = vu, Notes = notes, ActivityLogId = edit, CaId = 1, Qty = qty };   // [ACT-SL-VU] + Số lượng
 
     static int Acts(AppDbContext db, bool active = true) => db.WorkerActivityLogs.List.Count(a => !active || !a.IsVoided);
     static async Task<string> SoPo(AppDbContext db, int id) => System.Text.Json.JsonSerializer.Serialize(await new HandoverLedgerService(db).GetLedgerForDetailAsync(id));
@@ -73,12 +73,12 @@ public static class ViecScen
             var vu = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId;
             var so0 = await SoPo(db, 1); var so2 = await SoPo(db, 2);
             int case0 = db.NgCases.List.Count, tx0 = db.HandoverTransactions.List.Count, wts0 = db.WtsProductionLogs.List.Count;
-            var r = await s.SaveActivityAsync(Req(UGc, " vs ", D.AddHours(9).AddSeconds(40), D.AddHours(10).AddSeconds(10), po: 1, vu: vu, notes: "  sửa đồ gá  "));
+            var r = await s.SaveActivityAsync(Req(UGc, " vs ", D.AddHours(9).AddSeconds(40), D.AddHours(10).AddSeconds(10), po: 1, vu: vu, notes: "  sửa đồ gá  ", qty: 1));   // [ACT-SL-VU] có PO → vụ + Số lượng
             db.Fixup();
             var a = db.WorkerActivityLogs.List.LastOrDefault();
             Ok(rg.Ok && r.Ok && a != null && a.WorkerId == UGc && a.WtsCode == "VS" && a.WtsName == "Vệ sinh máy" && a.Notes == "sửa đồ gá"
                && a.StartTime == D.AddHours(9).AddMinutes(1) && a.EndTime == D.AddHours(10) && a.WorkDate == DateOnly.FromDateTime(D)
-               && a.RefKhPlanDetailId == 1 && a.NgCaseId == vu && !a.IsVoided,
+               && a.RefKhPlanDetailId == 1 && a.NgCaseId == vu && a.Qty == 1 && !a.IsVoided,
                "1 dòng: người, mã 'VS' (gõ ' vs '), tên, ghi chú cắt trắng, 09:00:40 → 09:01, 10:00:10 → 10:00, PO + vụ", rg.ErrorMsg + " | " + r.ErrorMsg);
             Ok(await SoPo(db, 1) == so0 && await SoPo(db, 2) == so2, "Sổ số lượng PO1 + PO2 không đổi (việc không ra SP không phải chứng từ số lượng)");
             Ok(db.NgCases.List.Count == case0 && db.HandoverTransactions.List.Count == tx0 && db.WtsProductionLogs.List.Count == wts0, "Không sinh vụ lỗi / phiếu / dòng WTS nào");
@@ -156,7 +156,7 @@ public static class ViecScen
                 WtsSaveService.WtsSaveResult r;
                 if (op < 2 && mine.Any()) r = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = mine[rnd.Next(mine.Count)].ActivityLogId, UserId = u });
                 else if (op < 5 && mine.Any()) r = await s.SaveActivityAsync(Req(u, "VS", st, en, edit: mine[rnd.Next(mine.Count)].ActivityLogId));
-                else r = await s.SaveActivityAsync(Req(u, "VS", st, en, po: rnd.Next(2) == 0 ? 1 : null));
+                else r = await s.SaveActivityAsync(Req(u, "VS", st, en));   // [ACT-SL-VU] có PO thì phải vụ + Số lượng — phần đó ở [X8]
                 db.Fixup();
                 if (r.Ok) okN++; else blockN++;
                 foreach (var grp in db.WorkerActivityLogs.List.Where(a => !a.IsVoided).GroupBy(a => a.WorkerId))
@@ -183,11 +183,14 @@ public static class ViecScen
             db.KhPlanDetails.List.Add(d3); plan.Details.Add(d3); db.Fixup();
             var c0 = await PoGuard.CountDocsAsync(db, 3);
             Ok(!c0.HasAny, "PO3 mới (không phôi / WTS / phiếu / báo lỗi / giờ sửa): PO trắng", c0.Text());
-            var r = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 3, notes: "sua do ga PO3"));
+            // [ACT-SL-VU 2026-12-12] dòng PO không mã vụ nay chỉ còn ở dữ liệu ghi trước bản này → ghi thẳng vào DB giả (như dòng cũ)
+            db.WorkerActivityLogs.List.Add(new WorkerActivityLog { ActivityLogId = 9301, WorkerId = UGc, WorkDate = DateOnly.FromDateTime(D), StartTime = D.AddHours(9), EndTime = D.AddHours(10),
+                WtsCode = "VS", WtsName = "Vệ sinh máy", Notes = "sua do ga PO3", RefKhPlanDetailId = 3, CreatedAt = D });
+            var r = new WtsSaveService.WtsSaveResult { Ok = true };
             db.Fixup();
             var c1 = await PoGuard.CountDocsAsync(db, 3);
             Ok(r.Ok && c1.GioSuaAll == 1 && c1.HasAny && c1.Text() == "1 dòng việc không ra sản phẩm (giờ sửa) ghi PO này",
-               "Lưu 1 dòng việc không ra SP ghi PO3 → PoGuard đếm 1 dòng giờ sửa, HasAny", (r.ErrorMsg ?? "") + " · " + c1.Text());
+               "1 dòng việc không ra SP (dòng cũ) ghi PO3 → PoGuard đếm 1 dòng giờ sửa, HasAny", (r.ErrorMsg ?? "") + " · " + c1.Text());
             EfRaw().Clear();
             var del = await kh.DeleteDetailAsync(3, 1, "tao nham");
             Ok(!del.Success && del.Error!.Contains("1 dòng việc không ra sản phẩm (giờ sửa) ghi PO này") && db.KhPlanDetails.List.Any(x => x.KhPlanDetailId == 3) && EfRaw().Count == 0,
@@ -253,6 +256,108 @@ public static class ViecScen
                     if (w.StartTime < a.EndTime && w.EndTime > a.StartTime) bad = $"lượt {i}: WTS {w.StartTime:HH:mm}–{w.EndTime:HH:mm} chồng việc {a.StartTime:HH:mm}–{a.EndTime:HH:mm}";
             }
             Ok(bad == null && okW > 10 && okA >= 5 && blk > 10, $"200 lượt trộn: {okW} WTS + {okA} việc lưu được, {blk} bị chặn; không WTS nào chồng việc", bad);
+        }
+
+        // [ACT-SL-VU 2026-12-12] Dòng 17 — KHÁCH 12/12 Câu hỏi 2 A + 3 A (giới hạn "đang giữ"): có PO → bắt buộc vụ + Số lượng; Số lượng ≤ số chiếc của vụ
+        //   bộ phận đang giữ (ô Hàng lỗi + Hàng sửa); Workflow OFF chỉ cảnh báo; dòng sửa giữ nguyên PO + vụ + Số lượng không kiểm lại. Số lượng không vào sổ.
+        Console.WriteLine("[X8] ACT-SL-VU — PO → vụ + Số lượng bắt buộc; Số lượng ≤ vụ bộ phận đang giữ; OFF cảnh báo; dòng cũ không bị chặn");
+        {
+            var db = await SeedAsync(); var s = WtsScen.Svc(db);
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 4, CategoryCode = "KCSV", CategoryName = "Việc KCS", TaskCode = "KV", TaskName = "Việc KCS", IsActive = true });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 2, CategoryCode = "KCSV", ProcessGroup = "KCS" });
+            db.Fixup();
+            // vụ PO1: 3 chiếc NG ở WTS Gia công (cùng cách X2) · vụ PO2 (Workflow OFF): 2 chiếc
+            var g1 = WtsScen.Gc(); g1.Rows.Add(WtsScen.Row(1, 2, 3, D.AddHours(6), D.AddHours(7), cat: 1)); var rg1 = await s.SaveGroupAsync(g1); db.Fixup();
+            var g2 = WtsScen.Gc(); g2.Rows.Add(WtsScen.Row(2, 2, 2, D.AddHours(7), D.AddHours(8), cat: 1)); var rg2 = await s.SaveGroupAsync(g2); db.Fixup();
+            var v1 = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId; var v2 = db.NgCases.List.Single(c => c.KhPlanDetailId == 2).NgCaseId;
+            var L1 = (await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!;
+            var h1 = WtsSaveService.ActVuGiu(L1, v1, new[] { "GC" });
+            Ok(rg1.Ok && rg2.Ok && h1.Qty == 3 && h1.Group == "GC" && WtsSaveService.ActVuGiu(L1, v1, new[] { "KCS" }).Qty == 0
+               && WtsSaveService.ActCasesHeld(L1, new[] { "GC" }).GetValueOrDefault(v1) == 3,
+               "Chuẩn bị: vụ PO1 Gia công đang giữ 3 (ô Hàng lỗi), KCS 0", $"{rg1.ErrorMsg} {rg2.ErrorMsg} giữ={h1}");
+            var so1 = await SoPo(db, 1); int n0 = Acts(db);
+            string No(long v) => NgCaseNo.Format(v);
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1))).ErrorMsg, WtsSaveService.ActNeedCase, "K1 có PO, không vụ → chặn (bắt buộc vụ)");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1))).ErrorMsg, WtsSaveService.ActNeedQty, "K2 có PO + vụ, không Số lượng → chặn");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), qty: 2))).ErrorMsg, WtsSaveService.ActQtyNoPo, "K3 Số lượng mà không PO → chặn");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: 0))).ErrorMsg, WtsSaveService.ActQtyPos, "K4a Số lượng 0 → chặn");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: -1))).ErrorMsg, WtsSaveService.ActQtyPos, "K4b Số lượng âm → chặn");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: 1.5m))).ErrorMsg, QtyRule.Msg, "K4c Số lượng lẻ → chặn (số nguyên)");
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: 4))).ErrorMsg,
+               $"{NgCaseNo.TermCap} {No(v1)}: {HandoverLedgerService.GroupLabel("GC")} đang giữ 3 chiếc — Số lượng tối đa 3.", "K5 Số lượng 4 > Gia công đang giữ 3 → chặn");
+            Eq((await s.SaveActivityAsync(Req(1, "KV", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: 1))).ErrorMsg,
+               $"{HandoverLedgerService.GroupLabel("KCS")} không giữ chiếc nào của {NgCaseNo.Term} {No(v1)} (ô Hàng lỗi / Hàng sửa) — chỉ ghi giờ sửa cho {NgCaseNo.Term} bộ phận mình đang giữ.",
+               "K6 mã KCS (bộ phận KCS) — KCS không giữ vụ → chặn");
+            Ok(Acts(db) == n0, "K1–K6 không ghi dòng nào");
+            var r7 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v1, qty: 3)); db.Fixup();
+            var a7 = db.WorkerActivityLogs.List.LastOrDefault(a => !a.IsVoided);
+            Ok(r7.Ok && r7.Warnings.Count == 0 && a7 != null && a7.Qty == 3 && a7.NgCaseId == v1 && await SoPo(db, 1) == so1,
+               "K7 Số lượng 3 = đang giữ → lưu, Qty 3; sổ PO1 không đổi", r7.ErrorMsg);
+            // K8 Workflow OFF (PO2): vượt số đang giữ → vẫn lưu + cảnh báo
+            var r8 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(10), D.AddHours(11), po: 2, vu: v2, qty: 5)); db.Fixup();
+            Ok(r8.Ok && r8.Warnings.Count == 1 && r8.Warnings[0].Contains("đang giữ 2 chiếc — Số lượng tối đa 2") && r8.Warnings[0].Contains("Workflow OFF")
+               && db.WorkerActivityLogs.List.Last(a => !a.IsVoided).Qty == 5,
+               "K8 PO Workflow OFF: Số lượng 5 > đang giữ 2 → vẫn lưu, 1 cảnh báo", (r8.ErrorMsg ?? "") + " | " + string.Join(" / ", r8.Warnings));
+            // K9 dòng ghi trước bản này (PO, không vụ, không Số lượng): sửa giờ / ghi chú giữ nguyên PO → lưu được; đổi Số lượng → phải đủ vụ
+            db.WorkerActivityLogs.List.Add(new WorkerActivityLog { ActivityLogId = 9401, WorkerId = UGc, WorkDate = DateOnly.FromDateTime(D), StartTime = D.AddHours(12), EndTime = D.AddHours(13),
+                WtsCode = "VS", WtsName = "Vệ sinh máy", RefKhPlanDetailId = 1, CreatedAt = D });
+            db.Fixup();
+            var r9 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(12), D.AddHours(13).AddMinutes(10), po: 1, notes: "sửa giờ", edit: 9401)); db.Fixup();
+            Ok(r9.Ok, "K9a dòng cũ (PO không vụ) sửa giờ + ghi chú, giữ nguyên PO → lưu được (không chặn dữ liệu cũ)", r9.ErrorMsg);
+            var cur9 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided && a.RefKhPlanDetailId == 1 && a.NgCaseId == null);
+            Eq((await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(12), D.AddHours(13).AddMinutes(10), po: 1, qty: 1, edit: cur9.ActivityLogId))).ErrorMsg, WtsSaveService.ActNeedCase,
+               "K9b dòng cũ thêm Số lượng mà không vụ → chặn (đổi là phải đủ luật mới)");
+            // K10 hàng đã rời ô (WTS NG bị xoá → vụ không còn giữ): dòng đã lưu sửa giờ, giữ nguyên PO + vụ + Số lượng → lưu được; đổi Số lượng → chặn
+            var wNg = db.WtsProductionLogs.List.First(w => w.KhPlanDetailId == 1 && !w.IsVoided && w.QtyNg > 0);
+            var vd = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { WtsLogId = wNg.WtsLogId, KhPlanDetailId = 1, UserId = 2 }); db.Fixup();
+            var L1b = (await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!;
+            var r10 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(9).AddMinutes(50), po: 1, vu: v1, qty: 3, edit: a7!.ActivityLogId)); db.Fixup();
+            Ok(vd.Ok && WtsSaveService.ActVuGiu(L1b, v1, new[] { "GC" }).Qty == 0 && r10.Ok, "K10a vụ không còn giữ: dòng đã lưu sửa giờ (PO + vụ + Số lượng giữ nguyên) → lưu được", (vd.ErrorMsg ?? "") + " | " + r10.ErrorMsg);
+            var a10 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided && a.NgCaseId == v1);
+            var r10b = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(9).AddMinutes(50), po: 1, vu: v1, qty: 2, edit: a10.ActivityLogId));
+            Ok(!r10b.Ok && r10b.ErrorMsg!.Contains("không giữ chiếc nào"), "K10b vụ không còn giữ: đổi Số lượng → chặn", r10b.ErrorMsg);
+            // K11 hàm dùng chung trang + máy chủ: bộ phận = nhóm mã ∩ nhóm người; Admin = mọi nhóm của mã; không giao nhau = nhóm của mã
+            Ok(WtsSaveService.ActGroups(new[] { "GC", "KCS" }, false, new[] { "KCS" }).SequenceEqual(new[] { "KCS" })
+               && WtsSaveService.ActGroups(new[] { "GC", "KCS" }, true, new string[0]).SequenceEqual(new[] { "GC", "KCS" })
+               && WtsSaveService.ActGroups(new[] { "HTSP" }, false, new[] { "GC" }).SequenceEqual(new[] { "HTSP" })
+               && WtsSaveService.ActGroups(new[] { "KHO", "XYZ", "GC" }, true, new string[0]).SequenceEqual(new[] { "KHO", "GC" }),
+               "K11 ActGroups: giao nhau / Admin / không giao nhau / bỏ mã nhóm lạ");
+        }
+
+        // [ACT-SL-VU] rà độc lập 12/12 (a)(c): hàng ở ô Hàng sửa cũng là "đang giữ"; mã thuộc nhiều nhóm → nhóm giữ nhiều nhất (không cộng); đổi mã CV → kiểm lại (L1)
+        Console.WriteLine("[X9] ACT-SL-VU — ô Hàng sửa; mã nhiều nhóm lấy nhóm giữ nhiều nhất; sửa dòng đổi mã CV thì kiểm lại");
+        {
+            var db = await SeedAsync(); var s = WtsScen.Svc(db);
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 5, CategoryCode = "HTV", CategoryName = "Sửa HTSP", TaskCode = "HS", TaskName = "Sửa hàng HTSP", IsActive = true });
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 6, CategoryCode = "GHV", CategoryName = "Sửa GC + HTSP", TaskCode = "GH", TaskName = "Sửa hàng GC / HTSP", IsActive = true });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 3, CategoryCode = "HTV", ProcessGroup = "HTSP" });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 4, CategoryCode = "GHV", ProcessGroup = "GC" });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 5, CategoryCode = "GHV", ProcessGroup = "HTSP" });
+            db.Fixup();
+            var g1 = WtsScen.Gc(); g1.Rows.Add(WtsScen.Row(1, 2, 3, D.AddHours(6), D.AddHours(7), cat: 1)); var rg = await s.SaveGroupAsync(g1); db.Fixup();
+            var v = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId;
+            var hs = new HandoverService(db);
+            var iss = await hs.IssueByCellAsync(1, "GC", "HTSP", 1, 1, "LOI", false, "SUA", ngCaseId: v); db.Fixup();
+            var rcv = await hs.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 1, 0, null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            var L = (await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!;
+            Ok(rg.Ok && iss.Ok && rcv.Ok && L.CaseHeld(v, "HTSP", HandoverCell.Sua) == 1 && WtsSaveService.ActVuGiu(L, v, new[] { "HTSP" }).Qty == 1
+               && WtsSaveService.ActVuGiu(L, v, new[] { "GC", "HTSP" }) == (2m, "GC") && WtsSaveService.ActVuGiu(L, v, new[] { "HTSP", "GC" }) == (2m, "GC"),   // nhóm giữ nhiều nhất dù đứng sau
+               "Chuẩn bị: vụ PO1 Gia công giữ 2 (ô Hàng lỗi), HTSP giữ 1 (ô Hàng sửa); 2 nhóm → Gia công 2 (lấy nhiều nhất, không cộng 3)", $"{rg.ErrorMsg} {iss.Error} {rcv.Error}");
+            var a1 = await s.SaveActivityAsync(Req(1, "HS", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 2));
+            Ok(!a1.Ok && a1.ErrorMsg!.Contains("đang giữ 1 chiếc — Số lượng tối đa 1"), "K12a mã HTSP: HTSP giữ 1 (ô Hàng sửa) → Số lượng 2 chặn", a1.ErrorMsg);
+            var a2 = await s.SaveActivityAsync(Req(1, "HS", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 1)); db.Fixup();
+            Ok(a2.Ok, "K12b mã HTSP Số lượng 1 → lưu (hàng ô Hàng sửa tính đang giữ)", a2.ErrorMsg);
+            var a3 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(10), D.AddHours(11), po: 1, vu: v, qty: 3));
+            Ok(!a3.Ok && a3.ErrorMsg!.Contains($"{HandoverLedgerService.GroupLabel("GC")} đang giữ 2 chiếc — Số lượng tối đa 2"), "K13a mã 2 nhóm (GC + HTSP): tối đa = Gia công 2 (không cộng 3)", a3.ErrorMsg);
+            var a4 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(10), D.AddHours(11), po: 1, vu: v, qty: 2)); db.Fixup();
+            Ok(a4.Ok, "K13b mã 2 nhóm Số lượng 2 → lưu", a4.ErrorMsg);
+            // K14 sửa dòng HS (Qty 1) giữ PO + vụ + Số lượng nhưng đổi sang mã VS (Gia công): kiểm lại theo bộ phận mới — Gia công giữ 2 ≥ 1 → lưu; đổi sang mã KV (KCS không giữ) → chặn
+            var hsRow = db.WorkerActivityLogs.List.Single(x => !x.IsVoided && x.WtsCode == "HS");
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 7, CategoryCode = "KCSV", CategoryName = "Việc KCS", TaskCode = "KV", TaskName = "Việc KCS", IsActive = true });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 6, CategoryCode = "KCSV", ProcessGroup = "KCS" });
+            db.Fixup();
+            var a5 = await s.SaveActivityAsync(Req(1, "KV", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 1, edit: hsRow.ActivityLogId));
+            Ok(!a5.Ok && a5.ErrorMsg!.Contains("không giữ chiếc nào"), "K14 sửa dòng giữ nguyên PO + vụ + Số lượng nhưng đổi mã sang KCS (không giữ) → kiểm lại, chặn", a5.ErrorMsg);
         }
 
         Console.WriteLine(fails == 0 ? "\nKẾT QUẢ: ĐẠT hết" : $"\nKẾT QUẢ: {fails} SAI");
