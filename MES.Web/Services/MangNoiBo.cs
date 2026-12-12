@@ -40,17 +40,21 @@ public static class MangNoiBo
     private static readonly object _gate = new();
     private static CaiDatDangNhap? _cache;
     private static DateTime _cacheLuc;
+    private static long _theHe;   // tăng mỗi lần XoaCache: lần đọc DB bắt đầu trước đó không được ghi đè bộ nhớ bằng bản cũ
 
     /// <summary>Xoá bộ nhớ đệm (sau khi Admin lưu; kịch bản kiểm dùng giữa các ca).</summary>
-    public static void XoaCache() { lock (_gate) { _cache = null; _cacheLuc = default; } }
+    public static void XoaCache() { lock (_gate) { _cache = null; _cacheLuc = default; _theHe++; } }
 
     /// <summary>Đọc cài đặt (bộ nhớ 15 giây). boQuaCache = đọc thẳng DB (trang Cài đặt).</summary>
     public static async Task<CaiDatDangNhap> DocAsync(AppDbContext db, bool boQuaCache = false)
     {
         var now = DateTime.UtcNow;
-        if (!boQuaCache)
-            lock (_gate)
-                if (_cache != null && now - _cacheLuc < CacheTtl) return _cache;
+        long theHe;
+        lock (_gate)
+        {
+            theHe = _theHe;
+            if (!boQuaCache && _cache != null && now - _cacheLuc < CacheTtl) return _cache;
+        }
         try
         {
             var rows = await db.SystemSettings.AsNoTracking()
@@ -64,7 +68,7 @@ public static class MangNoiBo
                 CapNhatLuc = chan?.UpdatedAt,
                 CapNhatBoi = chan?.UpdatedBy,
             };
-            lock (_gate) { _cache = c; _cacheLuc = now; }
+            lock (_gate) if (theHe == _theHe) { _cache = c; _cacheLuc = now; }
             return c;
         }
         catch
@@ -136,6 +140,7 @@ public static class MangNoiBo
             var ipPart = slash >= 0 ? t[..slash] : t;
             var laV6 = ipPart.Contains(':');
             if (!IPAddress.TryParse(ipPart, out var net) || (!laV6 && ipPart.Count(ch => ch == '.') != 3)) { sai.Add(t); continue; }   // IPv4 phải đủ 4 số: "14.224" / "14" không nhận (TryParse hiểu thành 14.0.0.224 / 0.0.0.14)
+            if (!laV6 && net.ToString() != ipPart) { sai.Add(t); continue; }   // IPv4 viết lạ (số 0 đầu = bát phân, vd "010.1.2.3" → 8.1.2.3): không nhận, tránh hiểu sai — rà độc lập 12/12
             if (net.IsIPv4MappedToIPv6) net = net.MapToIPv4();
             var max = net.AddressFamily == AddressFamily.InterNetwork ? 32 : 128;
             var len = max;

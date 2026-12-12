@@ -679,7 +679,7 @@ public static class AuthScen
             Ok(!MangNoiBo.LaNoiBo("14.224.175.61", ""), "IP xưởng 14.224.175.61 KHÔNG có trong danh sách thêm → Internet");
             foreach (var (txt, okWant) in new (string, bool)[] {
                 ("", true), ("14.224.175.61", true), ("14.224.175.61; 10.8.0.0/24\n2001:db8::/32", true), ("1.2.3.4/16", true), ("1.0.0.0/8", true),
-                ("14.224", false), ("14", false), ("abc", false), ("1.2.3.4/33", false), ("1.2.3.4/x", false), ("0.0.0.0/0", false), ("1.0.0.0/7", false), ("::/0", false), ("2001:db8::/15", false) })
+                ("14.224", false), ("14", false), ("abc", false), ("1.2.3.4/33", false), ("1.2.3.4/x", false), ("0.0.0.0/0", false), ("1.0.0.0/7", false), ("::/0", false), ("2001:db8::/15", false), ("010.1.2.3", false), ("1.2.3.04", false), ("14.224.175.061", false) })
                 Ok((MangNoiBo.KiemDanhSach(txt).Count == 0) == okWant, $"Danh sách IP thêm '{txt.Replace("\n", "\\n")}' → {(okWant ? "hợp lệ" : "báo sai")}", string.Join(" | ", MangNoiBo.KiemDanhSach(txt)));
             Ok(MangNoiBo.KiemDanhSach(new string('1', MangNoiBo.IpThemMaxLen + 1)).Count > 0, "Danh sách dài quá cột 2000 ký tự: báo sai");
             Ok(MangNoiBo.HienIp("::ffff:10.1.2.3") == "10.1.2.3" && MangNoiBo.HienIp(null) == "(không xác định)", "Hiện IP: bỏ ::ffff:, rỗng → (không xác định)");
@@ -724,6 +724,12 @@ public static class AuthScen
             var rowIp = db.SystemSettings.List.SingleOrDefault(x => x.SettingKey == MangNoiBo.KeyIpThem);
             Ok(rowChan?.SettingValue == "1" && rowChan.UpdatedBy == "admin2" && rowIp?.SettingValue == "14.224.175.61, 10.8.0.0/24", "Ghi 2 dòng SystemSettings: công tắc = 1, IP thêm gọn 1 dòng, người sửa", $"{rowChan?.SettingValue} | {rowChan?.UpdatedBy} | {rowIp?.SettingValue}");
             Ok((await MangNoiBo.DocAsync(db)).ChanInternet, "Lưu xong có hiệu lực ngay (xoá bộ nhớ đệm)");
+            {   // [INTERNET-USER] rà độc lập: lần đọc bắt đầu trước XoaCache không ghi đè bộ nhớ bằng bản cũ (đếm thế hệ)
+                MangNoiBo.XoaCache();
+                var dangDoc = MangNoiBo.DocAsync(db);   // EF giả chạy đồng bộ: đã đọc xong trước XoaCache kế → mô phỏng bằng 2 lần đọc quanh XoaCache
+                await dangDoc;
+                Ok((await MangNoiBo.DocAsync(db)).ChanInternet, "Đọc lại sau XoaCache: đúng bản DB");
+            }
 
             Ok(!await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "8.8.8.8"), "BẬT: phiên người chưa tích mang ra Internet → hết hiệu lực (đăng xuất)");
             Ok(!await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), ""), "BẬT: request không đọc được IP → hết hiệu lực");

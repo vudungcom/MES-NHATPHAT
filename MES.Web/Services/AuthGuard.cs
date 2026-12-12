@@ -125,7 +125,16 @@ public static class LoginThrottle
 public sealed class MesRevalidatingAuthStateProvider : RevalidatingServerAuthenticationStateProvider
 {
     private readonly IServiceScopeFactory _scopes;
-    public MesRevalidatingAuthStateProvider(ILoggerFactory lf, IServiceScopeFactory scopes) : base(lf) { _scopes = scopes; }
+    // [INTERNET-USER 2026-12-12] IP của kết nối mạch Blazor (đọc lúc dựng — mỗi mạch 1 bản, trong yêu cầu kết nối /_blazor, sau UseForwardedHeaders):
+    //   kiểm 1 phút xét luôn luật Internet → Admin bật chặn / bỏ tích của người đang mở trang ở Internet thì trang đó về đăng nhập trong ~1 phút
+    //   (trước: chỉ khi chuyển / tải lại trang). Đổi mạng = mạch nối lại bằng yêu cầu mới → cookie bị kiểm ở OnValidatePrincipal.
+    //   Không đọc được (null) → bỏ qua luật Internet như cũ. Nguồn: CLAUDE rà độc lập gói INTERNET-USER 12/12 (T2).
+    private readonly string? _ipMach;
+    public MesRevalidatingAuthStateProvider(ILoggerFactory lf, IServiceScopeFactory scopes, IHttpContextAccessor? http = null) : base(lf)
+    {
+        _scopes = scopes;
+        _ipMach = http?.HttpContext?.Connection.RemoteIpAddress?.ToString();
+    }
     protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
     protected override async Task<bool> ValidateAuthenticationStateAsync(AuthenticationState state, CancellationToken ct)
     {
@@ -133,7 +142,7 @@ public sealed class MesRevalidatingAuthStateProvider : RevalidatingServerAuthent
         {
             using var scope = _scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            return await AuthGuard.IsStillValidAsync(db, state.User);
+            return await AuthGuard.IsStillValidAsync(db, state.User, _ipMach);   // [INTERNET-USER] + IP mạch
         }
         catch { return true; }   // lỗi đọc DB tạm thời: không đá người dùng ra giữa chừng (lần kiểm sau sẽ kiểm lại)
     }

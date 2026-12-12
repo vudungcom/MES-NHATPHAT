@@ -11,6 +11,8 @@
 #   I9 admin (chưa tích) từ Internet → bị chặn như mọi người
 #   I10 TẮT chặn → admin từ Internet vào được; đang ở Internet bật lại chặn khi chính mình chưa tích → từ chối, vẫn TẮT
 #   I11 admin tự tích mình → bật được từ Internet; tự bỏ tích mình khi đang ở Internet → từ chối
+#   I13 công tắc "Vào từ Internet" bấm thẳng trên bảng: lưu ngay; tự tắt của mình ở Internet → báo, công tắc quay lại
+#   I12 trang đang mở ở Internet: Admin bỏ tích → tự về /login trong ~1 phút; người trong LAN mở trang lâu không bị đá
 # Chạy: python3 drive_internet.py <port> <nhãn>   (harness dựng bằng mk.sh, khởi động mới tinh — rundrv.sh)
 import sys, asyncio
 from playwright.async_api import async_playwright
@@ -59,8 +61,9 @@ async def sua_user(pg, username, tich):
     return pop, await pg.inner_text("body")
 
 def cell_internet(t, username):
-    for l in t.split("\n"):
-        if l.startswith(username + "\t"): return l
+    ls = t.split("\n")   # ô "Vào từ Internet" có công tắc → chữ của ô có thể rơi xuống dòng sau
+    for i, l in enumerate(ls):
+        if l.startswith(username + "\t"): return l + " " + (ls[i + 1] if i + 1 < len(ls) else "")
     return ""
 
 async def main():
@@ -152,6 +155,38 @@ async def main():
             await pn.goto(BASE + "/"); await pn.wait_for_load_state("networkidle")
             ok("/login" not in pn.url, "I11d admin vẫn dùng tiếp được từ Internet (không tự khoá)", pn.url)
             await pn.screenshot(path=f"internet_admin_net_{OUT}.png")
+
+            # I12 [rà độc lập T2] trang đang mở (mạch Blazor) của người ở Internet: Admin bỏ tích → về /login trong ~1 phút, không cần bấm gì
+            cG, pgG = await login(b, "gc01", "123456", NET)   # gc01 đang được tích (I8), công tắc đang BẬT (I11b)
+            await pgG.goto(BASE + "/"); await pgG.wait_for_load_state("networkidle"); await pgG.wait_for_timeout(1500)
+            ok("/login" not in pgG.url, "I12 gc01 (đã tích) ở Internet mở trang chủ (mạch Blazor đang chạy)", pgG.url)
+            await users_tab(pa)
+            pop, t = await sua_user(pa, "gc01", False)
+            ok(pop == "" and "Chỉ mạng xưởng" in cell_internet(t, "gc01"), "I12b admin (máy chủ) bỏ tích gc01", (pop[:200], cell_internet(t, "gc01")))
+            for _ in range(45):
+                await pgG.wait_for_timeout(2000)
+                if "/login" in pgG.url: break
+            ok("/login" in pgG.url, "I12c trang gc01 đang mở ở Internet tự về /login trong ~1 phút (kiểm mạch theo IP lúc kết nối)", pgG.url)
+            cL, pgL = await login(b, "htsp01", "123456", "192.168.1.60")
+            await pgL.goto(BASE + "/"); await pgL.wait_for_load_state("networkidle")
+            await pgL.wait_for_timeout(65000)
+            ok("/login" not in pgL.url, "I12d htsp01 (chưa tích) mở trang trong LAN 65 giây: vẫn dùng được (kiểm mạch không đá nhầm người trong xưởng)", pgL.url)
+            # I13 công tắc "Vào từ Internet" bấm thẳng trên bảng (Hùng 13:55)
+            await users_tab(pa)
+            sw = pa.locator("tr", has=pa.locator("td", has_text="htsp01")).first.locator("input[role=switch]")
+            ok(not await sw.is_checked(), "I13 bảng: công tắc htsp01 đang tắt")
+            await sw.click(); await pa.wait_for_timeout(1500)
+            t = await pa.inner_text("body")
+            ok("Được phép" in cell_internet(t, "htsp01") and await pa.locator(".alert-success").count() == 0 and await pa.locator(".mes-modal").count() == 0,
+               "I13b bấm công tắc trên bảng → lưu ngay, cột \"Được phép\", không popup, không thông báo (Hùng 14:00)", cell_internet(t, "htsp01"))
+            c3, p3 = await login(b, "htsp01", "123456", NET)
+            ok("/login" not in p3.url, "I13c htsp01 từ Internet đăng nhập được sau khi bật trên bảng", p3.url)
+            await c3.close()
+            await users_tab(pn)
+            swA = pn.locator("tr", has=pn.locator("td", has_text="admin")).first.locator("input[role=switch]")
+            await swA.click(); await pn.wait_for_timeout(1500)
+            t = await pn.inner_text("body")
+            ok("Không lưu" in t and await swA.is_checked() and "Được phép" in cell_internet(t, "admin"), "I13d admin ở Internet bấm tắt công tắc của chính mình trên bảng → báo không lưu, công tắc quay lại BẬT", (await swA.is_checked(), cell_internet(t, "admin"), await swA.count()))
         except Exception as e:
             ok(False, "I! dừng giữa chừng — lỗi bấm trang", repr(e)[:300])
         await b.close()

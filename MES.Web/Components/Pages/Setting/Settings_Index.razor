@@ -124,7 +124,7 @@
                         <tbody>
                             @foreach (var u in danhSachUser)
                             {
-                                <tr>
+                                <tr @key="u.UserId">   @* [INTERNET-USER 2026-12-12] @key theo dòng *@
                                     <td class="fw-bold">@u.Username</td>
                                     <td>@u.FullName</td>
                                     <td>
@@ -135,9 +135,12 @@
                                         else { <span class="badge bg-danger">Khóa</span> }
                                     </td>
                                     <td>
-                                        @* [INTERNET-USER 2026-12-12] *@
-                                        @if (u.AllowInternet) { <span class="badge bg-info text-dark">Được phép</span> }
-                                        else { <span class="small text-muted">Chỉ mạng xưởng</span> }
+                                        @* [INTERNET-USER 2026-12-12] công tắc bấm thẳng trên bảng — bấm là lưu (Hùng 12/12 13:55 "không cho bật tắt chọn cho truy cập hay không à") *@
+                                        <div class="form-check form-switch mb-0 d-flex align-items-center gap-2">
+                                            <input @key="InternetKey(u)" class="form-check-input" type="checkbox" role="switch" checked="@u.AllowInternet" disabled="@_dnDangLuu"
+                                                   title="Bật = được đăng nhập từ Internet (ngoài mạng xưởng)" @onchange="() => DoiInternetAsync(u)" />
+                                            <span class="@InternetCellClass(u)">@InternetCellText(u)</span>
+                                        </div>
                                     </td>
                                     <td class="small text-muted">@u.CreatedAt.ToString("dd/MM/yyyy")</td>
                                     <td class="text-center">
@@ -481,7 +484,7 @@
     [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }   // [G32-SAOLUU] băng cảnh báo mở thẳng tab Sao lưu (?tab=saoluu)
 
     private string thongBaoLoi = "";
-    private string popupLoi = "";
+    private string popupLoi = "";   // [SET-POPUP-ERR 2026-11-05] lỗi khi lưu trong popup Người dùng / Nhóm
 
     // [INTERNET-USER 2026-12-12] Đăng nhập từ Internet (MangNoiBo / UserService.LuuCaiDatDangNhapAsync)
     private string? _ipHienTai;                       // IP máy Admin đang vào (sau UseForwardedHeaders); null = không đọc được
@@ -496,7 +499,11 @@
     private string DnTrangThaiClass => _caiDatDN.ChanInternet ? "fw-bold text-danger" : "fw-bold text-secondary";
     private bool IpHienTaiNoiBo => MangNoiBo.LaNoiBo(_ipHienTai, _caiDatDN.IpNoiBoThem);
     private string IpHienTaiText => _ipHienTai == null ? "không xác định" : IpHienTaiNoiBo ? "Mạng xưởng" : "Internet";
-    private string IpHienTaiClass => _ipHienTai == null ? "badge bg-light text-dark" : IpHienTaiNoiBo ? "badge bg-success" : "badge bg-warning text-dark";   // [SET-POPUP-ERR 2026-11-05] lỗi khi lưu trong popup Người dùng / Nhóm
+    private int _veLaiCongTac;   // lưu công tắc không được → tăng để vẽ lại công tắc về đúng giá trị đã lưu
+    private string InternetKey(User u) => u.UserId + "-" + _veLaiCongTac;
+    private static string InternetCellText(User u) => u.AllowInternet ? "Được phép" : "Chỉ mạng xưởng";
+    private static string InternetCellClass(User u) => u.AllowInternet ? "badge bg-info text-dark" : "small text-muted";
+    private string IpHienTaiClass => _ipHienTai == null ? "badge bg-light text-dark" : IpHienTaiNoiBo ? "badge bg-success" : "badge bg-warning text-dark";
 
     // [SET-MATRIX-1TX 2026-11-05] (PHAT-HIEN-0311 mục 5) Ma trận không hiện ô "Cài đặt & Phân quyền": trang Cài đặt chỉ cho ADMIN (máy chủ kiểm
     //   PermCheck.IsAdminAsync), ô này cấp cho nhóm thường chỉ làm menu hiện mà trang từ chối. Nguồn: CLAUDE (rà độc lập 03/11).
@@ -618,7 +625,7 @@
             }
             else // Sửa
             {
-                var res = await UserSvc.UpdateUserAsync(userDangSua, _currentAdminUserId, _ipHienTai);   // [USER-PERM-SVC] · [INTERNET-USER] + IP: chặn Admin tự bỏ tích của mình khi đang ở Internet
+                var res = await UserSvc.UpdateUserAsync(userDangSua, _currentAdminUserId, _ipHienTai ?? "");   // [USER-PERM-SVC] · [INTERNET-USER] + IP: chặn Admin tự bỏ tích của mình khi đang ở Internet
                 if (!res.Success) { popupLoi = res.Error ?? "Lỗi"; return; }
             }
 
@@ -648,17 +655,39 @@
         }
     }
 
+    /// <summary>[INTERNET-USER 2026-12-12] Công tắc "Vào từ Internet" trên bảng: bấm là lưu ngay cho 1 người, không popup / thông báo (cùng luật UpdateUserAsync —
+    /// chặn tự bỏ tích của mình khi đang ở Internet + bật chặn). Lỗi → báo đầu trang, nạp lại bảng (công tắc về trạng thái DB).</summary>
+    private async Task DoiInternetAsync(User u)
+    {
+        if (_dnDangLuu) return;
+        _dnDangLuu = true; thongBaoLoi = ""; thongBaoThanhCong = "";
+        var moi = !u.AllowInternet;
+        // KHÔNG đổi u trước khi lưu xong (u có thể là bản DB đang theo dõi); lưu không được → đổi khoá công tắc để vẽ lại về đúng giá trị đã lưu
+        //   (trình duyệt đã gạt công tắc, giá trị vẽ ra không đổi nên Blazor không tự gạt lại — harness I13d 12/12)
+        var ok = false;
+        var err = await UiSafe.RunAsync(async () =>
+        {
+            var ban = new User { UserId = u.UserId, Username = u.Username, FullName = u.FullName, GroupId = u.GroupId, IsActive = u.IsActive, AllowInternet = moi };
+            var r = await UserSvc.UpdateUserAsync(ban, _currentAdminUserId, _ipHienTai ?? "");
+            if (!r.Success) { thongBaoLoi = r.Error ?? "Lỗi"; return; }
+            ok = true;   // bấm là lưu, không hiện thông báo — công tắc + chữ trong ô đổi là đủ (Hùng 12/12 14:00 "không mở thông báo, phiền, lắm bước")
+        }, Logger, "đổi \"Vào từ Internet\"");
+        if (err != null) thongBaoLoi = err;
+        if (ok) u.AllowInternet = moi; else _veLaiCongTac++;
+        _dnDangLuu = false;
+    }
+
     private async Task LuuCaiDatDangNhapAsync()
     {
         if (_dnDangLuu) return;
         _dnDangLuu = true; thongBaoLoi = ""; thongBaoThanhCong = "";
         var err = await UiSafe.RunAsync(async () =>
         {
-            var r = await UserSvc.LuuCaiDatDangNhapAsync(_chanInternetSua, _ipThemSua, _currentAdminUserId, _ipHienTai);
+            var r = await UserSvc.LuuCaiDatDangNhapAsync(_chanInternetSua, _ipThemSua, _currentAdminUserId, _ipHienTai ?? "");   // [INTERNET-USER] IP không đọc được → "" = Internet (chặn tự khoá vẫn chạy — rà độc lập 12/12 T3)
             if (!r.Success) { thongBaoLoi = r.Error ?? "Lỗi"; return; }
             await TaiCaiDatDangNhapAsync();
             thongBaoThanhCong = _caiDatDN.ChanInternet
-                ? "Đã BẬT chặn đăng nhập từ Internet. Người đang dùng từ Internet mà chưa được tích \"Vào từ Internet\" sẽ bị đăng xuất ở thao tác kế tiếp."
+                ? "Đã BẬT chặn đăng nhập từ Internet. Người đang dùng từ Internet mà chưa được tích \"Vào từ Internet\" sẽ bị đăng xuất (trang đang mở: trong khoảng 1 phút)."
                 : "Đã TẮT chặn: ai cũng đăng nhập được từ mọi nơi.";
         }, Logger, "lưu cài đặt đăng nhập từ Internet");
         if (err != null) thongBaoLoi = err;
