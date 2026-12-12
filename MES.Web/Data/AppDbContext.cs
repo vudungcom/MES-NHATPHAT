@@ -106,6 +106,7 @@ public DbSet<KhPlanRouteSnapshotMachiningTiming> KhPlanRouteSnapshotMachiningTim
     public DbSet<CaLamViec> CaLamViecs => Set<CaLamViec>();
     public DbSet<CaLamViec_NghiGiaiLao> CaLamViec_NghiGiaiLaos => Set<CaLamViec_NghiGiaiLao>();
     public DbSet<CaLamViecChangeLog> CaLamViecChangeLogs => Set<CaLamViecChangeLog>();   // [CA-LOG 2026-11-06] lịch sử sửa ca (SQL 13)
+    public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();   // [INTERNET-USER 2026-12-12] cài đặt Khoá → Giá trị (SQL 26) — công tắc chặn đăng nhập từ Internet
 
     protected override void OnModelCreating(ModelBuilder mb)
     {

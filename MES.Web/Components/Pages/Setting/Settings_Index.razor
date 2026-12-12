@@ -8,6 +8,8 @@
 @inject MES.Web.Services.UserService UserSvc
 @inject NavigationManager NavManager
 @inject ILogger<Settings_Index> Logger
+@* [INTERNET-USER 2026-12-12] IP máy Admin đang vào (hiện "Mạng xưởng / Internet" + chặn tự khoá mình) *@
+@inject IHttpContextAccessor HttpCtx
 
 <PageTitle>Cài đặt hệ thống & Phân quyền - MES</PageTitle>
 
@@ -75,6 +77,32 @@
         <!-- TAB 1: USERS -->
         @if (activeTab == 1)
         {
+            @* [INTERNET-USER 2026-12-12] Đăng nhập từ Internet: công tắc chặn + IP / dải tính thêm là mạng xưởng + IP máy đang vào (để kiểm khi lên máy khách).
+               Nguồn: HÙNG 12/12 13:13–13:18 (bình thường chỉ mạng nội bộ; tích cho phép theo từng user; admin cũng theo ô tích; ra ngoài thì đăng xuất). *@
+            <div class="card shadow-sm border-0 mb-3">
+                <div class="card-body py-2">
+                    <div class="d-flex flex-wrap align-items-center gap-3">
+                        <div class="form-check form-switch mb-0">
+                            <input class="form-check-input" type="checkbox" id="chkChanInternet" @bind="_chanInternetSua" />
+                            <label class="form-check-label fw-bold" for="chkChanInternet">Chặn đăng nhập từ Internet</label>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="small text-muted text-nowrap">IP / dải tính thêm là mạng xưởng:</span>
+                            <input type="text" class="form-control form-control-sm" style="width: 300px;" @bind="_ipThemSua" placeholder="VD: 14.224.175.61, 10.8.0.0/24" maxlength="2000" />
+                        </div>
+                        <button class="btn btn-sm btn-primary" @onclick="LuuCaiDatDangNhapAsync" disabled="@_dnDangLuu">@DnNutText</button>
+                    </div>
+                    <div class="small mt-2">
+                        <span class="@DnTrangThaiClass">@DnTrangThaiText</span>
+                        <span class="text-muted ms-2">· Máy bạn đang vào: <b>@MangNoiBo.HienIp(_ipHienTai)</b> →</span>
+                        <span class="@IpHienTaiClass">@IpHienTaiText</span>
+                    </div>
+                    <div class="small text-muted mt-1">
+                        Mạng xưởng = máy chủ + IP nội bộ (192.168.x.x · 10.x.x.x · 172.16–31.x.x) + IP / dải thêm ở trên. Khi bật chặn: người vào từ Internet chỉ đăng nhập được nếu tài khoản có tích "Vào từ Internet" (cột dưới, sửa bằng nút bút chì); đang dùng mà ra Internet thì bị đăng xuất.
+                    </div>
+                </div>
+            </div>
+
             <div class="card shadow-sm border-0 mb-3">
                 <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
                     <h5 class="mb-0 fw-bold text-primary">Danh sách Người dùng (@danhSachUser.Count)</h5>
@@ -88,6 +116,7 @@
                                 <th>Họ và Tên</th>
                                 <th>Nhóm</th>
                                 <th>Trạng thái</th>
+                                <th>Vào từ Internet</th>   @* [INTERNET-USER 2026-12-12] *@
                                 <th>Ngày tạo</th>
                                 <th class="text-center">Thao tác</th>
                             </tr>
@@ -104,6 +133,11 @@
                                     <td>
                                         @if (u.IsActive) { <span class="badge bg-success">Hoạt động</span> }
                                         else { <span class="badge bg-danger">Khóa</span> }
+                                    </td>
+                                    <td>
+                                        @* [INTERNET-USER 2026-12-12] *@
+                                        @if (u.AllowInternet) { <span class="badge bg-info text-dark">Được phép</span> }
+                                        else { <span class="small text-muted">Chỉ mạng xưởng</span> }
                                     </td>
                                     <td class="small text-muted">@u.CreatedAt.ToString("dd/MM/yyyy")</td>
                                     <td class="text-center">
@@ -303,6 +337,11 @@
                         }
                     </select>
                 </div>
+                @* [INTERNET-USER 2026-12-12] cho phép đăng nhập từ Internet (theo từng user — HÙNG 12/12 13:18) *@
+                <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" id="chkInternet" @bind="userDangSua.AllowInternet">
+                    <label class="form-check-label" for="chkInternet">Vào từ Internet <span class="small text-muted">(được đăng nhập từ ngoài mạng xưởng khi đang bật chặn)</span></label>
+                </div>
                 @if (userDangSua.UserId > 0)
                 {
                     <div class="form-check form-switch mt-3">
@@ -442,7 +481,22 @@
     [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }   // [G32-SAOLUU] băng cảnh báo mở thẳng tab Sao lưu (?tab=saoluu)
 
     private string thongBaoLoi = "";
-    private string popupLoi = "";   // [SET-POPUP-ERR 2026-11-05] lỗi khi lưu trong popup Người dùng / Nhóm
+    private string popupLoi = "";
+
+    // [INTERNET-USER 2026-12-12] Đăng nhập từ Internet (MangNoiBo / UserService.LuuCaiDatDangNhapAsync)
+    private string? _ipHienTai;                       // IP máy Admin đang vào (sau UseForwardedHeaders); null = không đọc được
+    private CaiDatDangNhap _caiDatDN = new();         // bản đã lưu
+    private bool _chanInternetSua;                    // ô đang sửa (chưa bấm Lưu)
+    private string _ipThemSua = "";
+    private bool _dnDangLuu;
+    private string DnNutText => _dnDangLuu ? "Đang lưu..." : "Lưu cài đặt";
+    private string DnTrangThaiText => _caiDatDN.ChanInternet
+        ? "Đang BẬT chặn: người vào từ Internet cần tích \"Vào từ Internet\"."
+        : "Đang TẮT chặn: ai cũng đăng nhập được từ mọi nơi (như trước).";
+    private string DnTrangThaiClass => _caiDatDN.ChanInternet ? "fw-bold text-danger" : "fw-bold text-secondary";
+    private bool IpHienTaiNoiBo => MangNoiBo.LaNoiBo(_ipHienTai, _caiDatDN.IpNoiBoThem);
+    private string IpHienTaiText => _ipHienTai == null ? "không xác định" : IpHienTaiNoiBo ? "Mạng xưởng" : "Internet";
+    private string IpHienTaiClass => _ipHienTai == null ? "badge bg-light text-dark" : IpHienTaiNoiBo ? "badge bg-success" : "badge bg-warning text-dark";   // [SET-POPUP-ERR 2026-11-05] lỗi khi lưu trong popup Người dùng / Nhóm
 
     // [SET-MATRIX-1TX 2026-11-05] (PHAT-HIEN-0311 mục 5) Ma trận không hiện ô "Cài đặt & Phân quyền": trang Cài đặt chỉ cho ADMIN (máy chủ kiểm
     //   PermCheck.IsAdminAsync), ô này cấp cho nhóm thường chỉ làm menu hiện mà trang từ chối. Nguồn: CLAUDE (rà độc lập 03/11).
@@ -482,6 +536,7 @@
         if (int.TryParse(user.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid))
             _currentAdminUserId = uid;
         _currentAdminName = user.FindFirst(ClaimTypes.Name)?.Value ?? user.Identity?.Name ?? ("user#" + _currentAdminUserId);   // [G32-SAOLUU] chỉ để ghi nhật ký (quyền vẫn kiểm DB)
+        _ipHienTai = HttpCtx.HttpContext?.Connection.RemoteIpAddress?.ToString();   // [INTERNET-USER 2026-12-12]
         // [USER-PERM-SVC 2026-11-03] quyền đọc DB (claim có thể cũ — CLAUDE-RULES mục 7); máy chủ cũng tự kiểm ở UserService
         var isUserAdmin = await UserSvc.IsAdminAsync(_currentAdminUserId);
 
@@ -498,6 +553,7 @@
     {
         danhSachGroup = await UserSvc.GetAllGroupsAsync();
         danhSachUser = await UserSvc.GetAllUsersAsync();
+        await TaiCaiDatDangNhapAsync();   // [INTERNET-USER 2026-12-12]
 
         // Khởi tạo Ma trận phân quyền vào bộ nhớ
         permissionMatrix.Clear();
@@ -540,7 +596,7 @@
 
     // ==== Logic User ====
     private void MoPopupUser() { userDangSua = new User(); matKhauMoi = ""; isHienThiPopupUser = true; thongBaoLoi = ""; thongBaoThanhCong = ""; popupLoi = ""; }
-    private void MoPopupSuaUser(User u) { userDangSua = new User { UserId = u.UserId, Username = u.Username, FullName = u.FullName, GroupId = u.GroupId, IsActive = u.IsActive }; isHienThiPopupUser = true; popupLoi = ""; }
+    private void MoPopupSuaUser(User u) { userDangSua = new User { UserId = u.UserId, Username = u.Username, FullName = u.FullName, GroupId = u.GroupId, IsActive = u.IsActive, AllowInternet = u.AllowInternet }; isHienThiPopupUser = true; popupLoi = ""; }   // [INTERNET-USER] + AllowInternet (thiếu thì Lưu là bỏ tích)
     private void DongPopupUser() { isHienThiPopupUser = false; }
 
     private async Task LuuUserAsync()
@@ -562,7 +618,7 @@
             }
             else // Sửa
             {
-                var res = await UserSvc.UpdateUserAsync(userDangSua, _currentAdminUserId);   // [USER-PERM-SVC]
+                var res = await UserSvc.UpdateUserAsync(userDangSua, _currentAdminUserId, _ipHienTai);   // [USER-PERM-SVC] · [INTERNET-USER] + IP: chặn Admin tự bỏ tích của mình khi đang ở Internet
                 if (!res.Success) { popupLoi = res.Error ?? "Lỗi"; return; }
             }
 
@@ -575,6 +631,38 @@
         //   Nguồn: CLAUDE rà độc lập Gói 23 (L14); Hùng 20/11 18:12.
         var errL = await UiSafe.RunAsync(LoadDataAsync, Logger, "tải lại danh sách người dùng");
         if (errL != null) { thongBaoThanhCong = ""; thongBaoLoi = "Đã lưu, nhưng " + errL; }
+    }
+
+    // ==== [INTERNET-USER 2026-12-12] Đăng nhập từ Internet ====
+    private async Task TaiCaiDatDangNhapAsync()
+    {
+        try
+        {
+            _caiDatDN = await UserSvc.GetCaiDatDangNhapAsync();
+            _chanInternetSua = _caiDatDN.ChanInternet;
+            _ipThemSua = _caiDatDN.IpNoiBoThem;
+        }
+        catch (Exception ex)
+        {
+            thongBaoLoi = UiSafe.Text(ex, Logger, "đọc cài đặt đăng nhập từ Internet (đã chạy SQL 26_INTERNET_USER chưa?)");
+        }
+    }
+
+    private async Task LuuCaiDatDangNhapAsync()
+    {
+        if (_dnDangLuu) return;
+        _dnDangLuu = true; thongBaoLoi = ""; thongBaoThanhCong = "";
+        var err = await UiSafe.RunAsync(async () =>
+        {
+            var r = await UserSvc.LuuCaiDatDangNhapAsync(_chanInternetSua, _ipThemSua, _currentAdminUserId, _ipHienTai);
+            if (!r.Success) { thongBaoLoi = r.Error ?? "Lỗi"; return; }
+            await TaiCaiDatDangNhapAsync();
+            thongBaoThanhCong = _caiDatDN.ChanInternet
+                ? "Đã BẬT chặn đăng nhập từ Internet. Người đang dùng từ Internet mà chưa được tích \"Vào từ Internet\" sẽ bị đăng xuất ở thao tác kế tiếp."
+                : "Đã TẮT chặn: ai cũng đăng nhập được từ mọi nơi.";
+        }, Logger, "lưu cài đặt đăng nhập từ Internet");
+        if (err != null) thongBaoLoi = err;
+        _dnDangLuu = false;
     }
 
     // ==== Logic Reset PIN ====

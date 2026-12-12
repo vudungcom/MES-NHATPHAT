@@ -28,6 +28,11 @@ public class User
 
     public bool IsActive { get; set; } = true;
 
+    /// <summary>[INTERNET-USER 2026-12-12] Được đăng nhập từ Internet (ngoài mạng xưởng). Chỉ có tác dụng khi Admin bật "Chặn đăng nhập từ Internet"
+    /// (SystemSettings, MangNoiBo); tắt công tắc thì ai cũng vào từ mọi nơi như trước. Mặc định false. Cột thêm bằng tools/sql/26_INTERNET_USER.sql.
+    /// Nguồn: HÙNG 12/12 13:13–13:18 (tích theo từng user; admin cũng theo ô tích).</summary>
+    public bool AllowInternet { get; set; } = false;
+
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime? LastLoginAt { get; set; }
 }

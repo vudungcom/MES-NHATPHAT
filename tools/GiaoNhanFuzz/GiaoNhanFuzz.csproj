@@ -73,6 +73,7 @@
     <Compile Include="../../MES.Web/Services/UserService.cs" />
     <!-- [C7-LICENSE] kịch bản auth U5: gọi ParseApiResponse (riêng tư) bằng phản chiếu — KHÔNG gọi API bản quyền thật -->
     <Compile Include="../../MES.Web/Services/ServerLicenseHelper.cs" />
+    <Compile Include="../../MES.Web/Services/MangNoiBo.cs" />   <!-- [INTERNET-USER 2026-12-12] luật mạng xưởng / Internet (kịch bản auth U20) -->
     <Compile Include="../../MES.Web/Services/AuthGuard.cs" />   <!-- [RS-C3][RS-C4] kịch bản auth (cần FrameworkReference ASP.NET Core có sẵn trong SDK, không NuGet) -->
   </ItemGroup>
   <ItemGroup>

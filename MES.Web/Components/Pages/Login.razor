@@ -31,6 +31,13 @@
             <i class="bi bi-database-exclamation"></i> Máy chủ lỗi khi đăng nhập (thường do mất kết nối máy chủ dữ liệu) — thử lại sau ít phút; vẫn lỗi thì báo người quản trị.
         </div>
     }
+    @if (ErrorParam == "5")
+    {
+        @* [INTERNET-USER 2026-12-12] đúng mật khẩu nhưng đang vào từ Internet, tài khoản chưa được phép (Program.cs /login-submit) *@
+        <div class="alert alert-warning py-2 small mb-3">
+            <i class="bi bi-wifi-off"></i> Tài khoản này chỉ đăng nhập được trong mạng nội bộ xưởng. Muốn dùng từ ngoài (Internet), nhờ Admin tích "Vào từ Internet" cho tài khoản ở Cài đặt › Danh sách User.
+        </div>
+    }
     @if (IsLocked)
     {
         @* [RS-C4 2026-10-30] đăng nhập sai quá nhiều lần *@

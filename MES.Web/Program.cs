@@ -62,7 +62,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         {
             var db = ctx.HttpContext.RequestServices.GetRequiredService<AppDbContext>();
             bool ok;
-            try { ok = await AuthGuard.IsStillValidAsync(db, ctx.Principal); } catch { ok = true; }   // DB lỗi tạm thời: không đá ra
+            // [INTERNET-USER 2026-12-12] truyền IP người gửi request (sau UseForwardedHeaders) → AuthGuard kiểm thêm luật Internet; không đọc được IP → "" = Internet
+            try { ok = await AuthGuard.IsStillValidAsync(db, ctx.Principal, ctx.HttpContext.Connection.RemoteIpAddress?.ToString() ?? ""); } catch { ok = true; }   // DB lỗi tạm thời: không đá ra
             if (!ok)
             {
                 ctx.RejectPrincipal();
@@ -220,7 +221,7 @@ app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
 // ==== Login/Logout endpoints ====
-app.MapPost("/login-submit", async (HttpContext ctx, AuthService auth) =>
+app.MapPost("/login-submit", async (HttpContext ctx, AuthService auth, AppDbContext db) =>   // [INTERNET-USER 2026-12-12] + db: đọc công tắc chặn Internet
 {
     var form = await ctx.Request.ReadFormAsync();
     var username = form["username"].ToString();
@@ -248,6 +249,15 @@ app.MapPost("/login-submit", async (HttpContext ctx, AuthService auth) =>
     {
         LoginThrottle.Fail(username, ip, now);
         return LoginThrottle.LockedMinutes(username, ip, now) is int w2 ? Results.Redirect(Back("error=2&wait=" + w2)) : Results.Redirect(Back("error=1"));
+    }
+    // [INTERNET-USER 2026-12-12] Công tắc "Chặn đăng nhập từ Internet" BẬT + IP ngoài mạng xưởng + tài khoản chưa tích "Vào từ Internet" → không cho vào,
+    //   báo rõ (error=5). Vẫn tính 1 lần sai (LoginThrottle.Fail) — biết mật khẩu đúng mà bị chặn không giúp dò mật khẩu nhanh hơn. Ghi log (IP thấy được)
+    //   để kiểm khi lên máy khách. Nguồn: HÙNG 12/12 13:13–13:18 (theo từng user, admin cũng theo ô tích).
+    if (!MangNoiBo.DuocVao(await MangNoiBo.DocAsync(db), user, ip))
+    {
+        ctx.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("MES.Login").LogWarning("[INTERNET-USER] Chặn đăng nhập từ Internet: tài khoản {User}, IP {Ip} (chưa tích \"Vào từ Internet\")", user.Username, ip);
+        LoginThrottle.Fail(username, ip, now);
+        return LoginThrottle.LockedMinutes(username, ip, now) is int w5 ? Results.Redirect(Back("error=2&wait=" + w5)) : Results.Redirect(Back("error=5"));
     }
     LoginThrottle.Success(username, ip);
     // [RS-C3] Nhóm của tài khoản đang khoá / chưa có nhóm → báo rõ (trước bản này vào được; nay phiên bị kiểm nhóm nên không cho vào rồi đá ra im lặng)

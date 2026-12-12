@@ -22,8 +22,12 @@ public static class AuthGuard
     /// <summary>[RS-C3] Tài khoản + nhóm đang hoạt động (dùng cả lúc đăng nhập để báo rõ, không cho vào rồi đá ra).</summary>
     public static bool AccountUsable(MES.Web.Data.Entities.User? u) => u != null && u.IsActive && u.Group != null && u.Group.IsActive;
 
-    /// <summary>Phiên đăng nhập (claims) còn khớp DB không.</summary>
-    public static async Task<bool> IsStillValidAsync(AppDbContext db, ClaimsPrincipal? p)
+    /// <summary>Phiên đăng nhập (claims) còn khớp DB không.
+    /// [INTERNET-USER 2026-12-12] ip: IP người đang gửi request (Program.cs OnValidatePrincipal truyền RemoteIpAddress, không có thì "") → kiểm thêm
+    /// luật Internet (MangNoiBo): công tắc chặn BẬT + người không có tích "Vào từ Internet" + IP ngoài mạng xưởng → hết hiệu lực (mang máy ra ngoài là
+    /// bị đăng xuất ngay). ip = null (mạch Blazor kiểm 1 phút — không có IP) → bỏ qua phần này; mạch nối lại khi đổi mạng là request mới → bị kiểm.
+    /// Nguồn: HÙNG 12/12 13:18 (câu c "có nhé").</summary>
+    public static async Task<bool> IsStillValidAsync(AppDbContext db, ClaimsPrincipal? p, string? ip = null)
     {
         if (p?.Identity?.IsAuthenticated != true) return true;   // khách chưa đăng nhập: không có gì để kiểm
         if (!int.TryParse(p.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var uid)) return false;
@@ -33,6 +37,7 @@ public static class AuthGuard
         if (!string.Equals(name, u.Username, StringComparison.OrdinalIgnoreCase)) return false;
         var role = p.FindFirst(ClaimTypes.Role)?.Value;
         if (role != null && !string.Equals(role, u.Group.GroupCode ?? "VIEWER", StringComparison.Ordinal)) return false;   // đổi nhóm → đăng nhập lại để lấy quyền mới
+        if (ip != null && !MangNoiBo.DuocVao(await MangNoiBo.DocAsync(db), u, ip)) return false;   // [INTERNET-USER 2026-12-12] ra Internet mà không được phép → đăng xuất
         // [PERM-HASH 2026-11-16] Ma trận quyền của nhóm đổi (Admin bỏ / thêm ô Xem / Sửa) → phiên cũ hết hiệu lực, đăng nhập lại mới lấy quyền mới.
         //   Trước: chỉ kiểm tài khoản / nhóm / tên nhóm → trang đã mở (cờ _canEdit* đọc lúc mở, Detail_Partmaster ghi DB thẳng — P-03) và
         //   hàm service chưa PermCheck vẫn ghi được tới khi tải lại trang. Nhóm ADMIN luôn toàn quyền → không so (Admin sửa ma trận nhóm mình không bị đá).

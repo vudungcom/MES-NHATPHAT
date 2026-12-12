@@ -36,6 +36,7 @@ namespace MES.Web.Data
         public DbSet<PartMaster> PartMasters => Set<PartMaster>();
         public DbSet<PartMasterAttribute> PartMasterAttributes => Set<PartMasterAttribute>();
         public DbSet<UserGroup> UserGroups => Set<UserGroup>();
+        public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();   // [INTERNET-USER 2026-12-12] kịch bản auth U20
         public DbSet<StockTransaction> StockTransactions => Set<StockTransaction>();
         public DbSet<FileStorage> FileStorages => Set<FileStorage>();
         public DbSet<FileAttachment> FileAttachments => Set<FileAttachment>();
@@ -85,6 +86,7 @@ namespace MES.Web.Data
             _ = HandoverRepairResults; _ = HandoverRepairChecks;   // [GC-SUA-TAI-CHO]
             _ = StandardWtsTaskGops; _ = KhPlanRouteSnapshotWtsGops;   // [TARO-3T-GOP] 06/11 — giao dịch quay lại phải thấy 2 bảng
             _ = HandoverReplacements;   // [KHACH-GUI-LAI] giao dịch quay lại phải thấy bảng phiếu bù
+            _ = SystemSettings;   // [INTERNET-USER 2026-12-12]
             _ = HandoverTxCloses; _ = KhPlanDeletedDetails; _ = CaLamViecChangeLogs;   // [K5-CLOSE-NHIEU][KHE-5][CA-LOG] 06/11 — giao dịch quay lại phải thấy cả 3 bảng
             _ = HandoverTransactions; _ = HandoverNgReports; _ = HandoverReceives; _ = KhPlanRouteSnapshotMachining; _ = KhPlanRouteSnapshotTaro;
             _ = KhPlanRouteSnapshotBavia; _ = KhPlanRouteSnapshotWashing; _ = KhPlanRouteSnapshotInspection;

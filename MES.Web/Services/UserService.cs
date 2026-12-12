@@ -206,7 +206,8 @@ public class UserService
         return (true, null);
     }
 
-    public async Task<(bool Success, string? Error)> UpdateUserAsync(User user, int actorUserId)
+    /// <param name="ipHienTai">[INTERNET-USER 2026-12-12] IP máy Admin đang thao tác (trang Cài đặt đọc được thì truyền; null = không biết → không chặn tự khoá).</param>
+    public async Task<(bool Success, string? Error)> UpdateUserAsync(User user, int actorUserId, string? ipHienTai = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -232,8 +233,58 @@ public class UserService
         // [C6-PIN 2026-10-28] Không ghi đè PIN khi sửa thông tin user (form sửa không có ô PIN → trước: đổi nhóm / họ tên là mất PIN).
         //   Đổi PIN: user tự đặt ở Hồ sơ; xoá PIN: nút Reset PIN (ResetPinAsync).
         dbUser.IsActive = user.IsActive;
+        // [INTERNET-USER 2026-12-12] Ô "Cho phép đăng nhập từ Internet". Admin đang vào từ Internet tự bỏ tích của chính mình khi công tắc chặn đang BẬT
+        //   → lưu xong là bị đăng xuất, không vào lại được từ chỗ đó → chặn, báo vào từ mạng xưởng rồi bỏ. Nguồn: HÙNG 12/12 13:18 (b: admin cũng theo ô tích).
+        if (dbUser.UserId == actorUserId && dbUser.AllowInternet && !user.AllowInternet && ipHienTai != null)
+        {
+            var cd = await MangNoiBo.DocAsync(db, boQuaCache: true);
+            if (cd.ChanInternet && !MangNoiBo.LaNoiBo(ipHienTai, cd.IpNoiBoThem))
+                return (false, $"Không lưu: bạn đang vào từ Internet (IP {MangNoiBo.HienIp(ipHienTai)}) và \"Chặn đăng nhập từ Internet\" đang BẬT — bỏ tích \"Vào từ Internet\" của chính mình sẽ bị đăng xuất ngay. Vào từ mạng xưởng rồi bỏ tích.");
+        }
+        dbUser.AllowInternet = user.AllowInternet;
 
         await db.SaveChangesAsync();
+        return (true, null);
+    }
+
+    // =====================================================================
+    // [INTERNET-USER 2026-12-12] Cài đặt "Đăng nhập từ Internet" (bảng SystemSettings): công tắc chặn + IP / dải tính thêm là mạng xưởng.
+    //   Chỉ ADMIN (đọc DB). Không cho BẬT khi chính Admin đang vào từ Internet mà chưa tích "Vào từ Internet" (bật xong là tự khoá mình ra ngoài).
+    //   Lưu xong xoá bộ nhớ đệm → có hiệu lực ngay ở request kế tiếp. Nguồn: HÙNG 12/12 13:13–13:18.
+    // =====================================================================
+    public async Task<CaiDatDangNhap> GetCaiDatDangNhapAsync()
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        return await MangNoiBo.DocAsync(db, boQuaCache: true);
+    }
+
+    public async Task<(bool Success, string? Error)> LuuCaiDatDangNhapAsync(bool chanInternet, string? ipNoiBoThem, int actorUserId, string? ipHienTai)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (!await PermCheck.IsAdminAsync(db, actorUserId)) return (false, NotAdminMsg);
+        var ipThem = string.Join(", ", (ipNoiBoThem ?? "").Split(new[] { ',', ';', '\n', '\r', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries));   // gọn 1 dòng
+        var loi = MangNoiBo.KiemDanhSach(ipThem);
+        if (loi.Count > 0) return (false, string.Join(" ", loi));
+        if (chanInternet && ipHienTai != null)
+        {
+            var actor = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == actorUserId);
+            if (actor != null && !actor.AllowInternet && !MangNoiBo.LaNoiBo(ipHienTai, ipThem))
+                return (false, $"Không bật: bạn đang vào từ Internet (IP {MangNoiBo.HienIp(ipHienTai)}) mà tài khoản của bạn chưa tích \"Vào từ Internet\" — bật lên là bị đăng xuất ngay. Tích ô đó cho tài khoản của mình trước, hoặc bật từ mạng xưởng.");
+        }
+        var now = DateTime.Now;
+        var by = await db.Users.AsNoTracking().Where(u => u.UserId == actorUserId).Select(u => u.Username).FirstOrDefaultAsync() ?? ("user#" + actorUserId);
+        async Task Ghi(string key, string val)
+        {
+            var row = await db.SystemSettings.FirstOrDefaultAsync(x => x.SettingKey == key);
+            if (row == null) db.SystemSettings.Add(new SystemSetting { SettingKey = key, SettingValue = val, UpdatedAt = now, UpdatedBy = by });
+            else { row.SettingValue = val; row.UpdatedAt = now; row.UpdatedBy = by; }
+        }
+        await Ghi(MangNoiBo.KeyChan, chanInternet ? "1" : "0");
+        await Ghi(MangNoiBo.KeyIpThem, ipThem);
+        await db.SaveChangesAsync();
+        MangNoiBo.XoaCache();
         return (true, null);
     }
 

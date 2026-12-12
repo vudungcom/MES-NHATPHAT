@@ -663,6 +663,109 @@ public static class AuthScen
             Ok(PasswordHasher.Verify("cu67890", db.Users.List.Single(x => x.UserId == 6).PasswordHash), "Người khác không bị đụng");
         }
 
+        // [INTERNET-USER 2026-12-12] Đăng nhập từ Internet: mạng xưởng xét theo IP (dải nội bộ + IP thêm), công tắc chặn TẮT = như cũ,
+        //   BẬT = người ngoài mạng xưởng cần tích "Vào từ Internet" (admin cũng vậy); phiên đang mở ra Internet → hết hiệu lực;
+        //   Admin không tự khoá mình (bật chặn / bỏ tích của chính mình khi đang ở Internet). Nguồn: HÙNG 12/12 13:13–13:18.
+        Console.WriteLine("[U20] INTERNET-USER — mạng xưởng / Internet theo IP; công tắc chặn; tích theo từng user (admin cũng vậy); ra Internet thì phiên hết hiệu lực; không tự khoá Admin");
+        {
+            string them = "14.224.175.61, 203.0.113.0/24";
+            foreach (var (ip, want) in new (string?, bool)[] {
+                ("192.168.1.25", true), ("10.0.0.7", true), ("172.16.0.1", true), ("172.31.255.255", true), ("172.32.0.1", false), ("172.15.9.9", false),
+                ("127.0.0.1", true), ("::1", true), ("::ffff:192.168.1.5", true), ("::ffff:8.8.8.8", false), ("169.254.3.3", true),
+                ("fe80::1", true), ("fd12:3456::9", true), ("2001:db8::1", false), ("100.64.1.1", false), ("8.8.8.8", false), ("1.53.20.10", false),
+                ("14.224.175.61", true), ("14.224.175.62", false), ("::ffff:14.224.175.61", true), ("203.0.113.77", true), ("203.0.114.1", false),
+                ("", false), (null, false), ("?", false), (" 192.168.0.9 ", true) })
+                Ok(MangNoiBo.LaNoiBo(ip, them) == want, $"IP '{ip ?? "null"}' → {(want ? "mạng xưởng" : "Internet")}");
+            Ok(!MangNoiBo.LaNoiBo("14.224.175.61", ""), "IP xưởng 14.224.175.61 KHÔNG có trong danh sách thêm → Internet");
+            foreach (var (txt, okWant) in new (string, bool)[] {
+                ("", true), ("14.224.175.61", true), ("14.224.175.61; 10.8.0.0/24\n2001:db8::/32", true), ("1.2.3.4/16", true), ("1.0.0.0/8", true),
+                ("14.224", false), ("14", false), ("abc", false), ("1.2.3.4/33", false), ("1.2.3.4/x", false), ("0.0.0.0/0", false), ("1.0.0.0/7", false), ("::/0", false), ("2001:db8::/15", false) })
+                Ok((MangNoiBo.KiemDanhSach(txt).Count == 0) == okWant, $"Danh sách IP thêm '{txt.Replace("\n", "\\n")}' → {(okWant ? "hợp lệ" : "báo sai")}", string.Join(" | ", MangNoiBo.KiemDanhSach(txt)));
+            Ok(MangNoiBo.KiemDanhSach(new string('1', MangNoiBo.IpThemMaxLen + 1)).Count > 0, "Danh sách dài quá cột 2000 ký tự: báo sai");
+            Ok(MangNoiBo.HienIp("::ffff:10.1.2.3") == "10.1.2.3" && MangNoiBo.HienIp(null) == "(không xác định)", "Hiện IP: bỏ ::ffff:, rỗng → (không xác định)");
+
+            var uNo = new User { UserId = 9, Username = "x", AllowInternet = false };
+            var uYes = new User { UserId = 10, Username = "y", AllowInternet = true };
+            var off = new CaiDatDangNhap { ChanInternet = false, IpNoiBoThem = them };
+            var on = new CaiDatDangNhap { ChanInternet = true, IpNoiBoThem = them };
+            Ok(MangNoiBo.DuocVao(off, uNo, "8.8.8.8"), "Công tắc TẮT: người chưa tích vào từ Internet vẫn được (như trước)");
+            Ok(!MangNoiBo.DuocVao(on, uNo, "8.8.8.8"), "Công tắc BẬT: người chưa tích, ở Internet → chặn");
+            Ok(MangNoiBo.DuocVao(on, uYes, "8.8.8.8"), "Công tắc BẬT: người có tích, ở Internet → được");
+            Ok(MangNoiBo.DuocVao(on, uNo, "192.168.1.9") && MangNoiBo.DuocVao(on, uNo, "14.224.175.61"), "Công tắc BẬT: người chưa tích, ở mạng xưởng (LAN / IP xưởng) → được");
+            Ok(!MangNoiBo.DuocVao(on, uNo, "") && !MangNoiBo.DuocVao(on, uNo, "?"), "Công tắc BẬT: không đọc được IP → coi là Internet (chặn)");
+        }
+        {
+            var db = new AppDbContext();
+            var gAd = new UserGroup { GroupId = 1, GroupCode = "ADMIN", GroupName = "Admin", IsActive = true, Permissions = "[]" };
+            var gA = new UserGroup { GroupId = 2, GroupCode = "GC", GroupName = "Gia công", IsActive = true };
+            db.UserGroups.List.AddRange(new[] { gAd, gA });
+            db.Users.List.Add(new User { UserId = 1, Username = "admin", FullName = "Admin", IsActive = true, Group = gAd, GroupId = 1, PIN = "9999" });
+            db.Users.List.Add(new User { UserId = 2, Username = "admin2", FullName = "Admin 2", IsActive = true, Group = gAd, GroupId = 1, AllowInternet = true });
+            db.Users.List.Add(new User { UserId = 5, Username = "gc01", FullName = "GC", IsActive = true, Group = gA, GroupId = 2, PIN = "1234" });
+            db.Users.List.Add(new User { UserId = 6, Username = "sep", FullName = "Sếp", IsActive = true, Group = gA, GroupId = 2, AllowInternet = true });
+            db.Fixup();
+            var u5 = db.Users.List.Single(x => x.UserId == 5); var u1 = db.Users.List.Single(x => x.UserId == 1);
+            MangNoiBo.XoaCache();
+            var c0 = await MangNoiBo.DocAsync(db);
+            Ok(!c0.ChanInternet && c0.IpNoiBoThem == "", "Chưa có dòng cài đặt (DB mới / chưa lưu): công tắc TẮT, không IP thêm");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "8.8.8.8"), "Công tắc TẮT: phiên ở Internet vẫn hiệu lực");
+
+            var sp = new Microsoft.Extensions.DependencyInjection.ServiceCollection().AddSingleton(db).BuildServiceProvider();
+            var us = new UserService(Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(sp));
+            var r = await us.LuuCaiDatDangNhapAsync(true, "14.224.175.61", 5, "192.168.1.9");
+            Ok(!r.Success && r.Error == UserService.NotAdminMsg && !db.SystemSettings.List.Any(), "Người không phải ADMIN bật chặn: từ chối, không ghi gì", r.Error);
+            r = await us.LuuCaiDatDangNhapAsync(true, "14.224, 10.8.0.0/24", 1, "192.168.1.9");
+            Ok(!r.Success && r.Error!.Contains("\"14.224\"") && !db.SystemSettings.List.Any(), "IP thêm sai dạng: báo đúng mục sai, không ghi gì", r.Error);
+            r = await us.LuuCaiDatDangNhapAsync(true, "14.224.175.61", 1, "8.8.8.8");
+            Ok(!r.Success && r.Error!.Contains("Không bật") && !db.SystemSettings.List.Any(), "Admin (chưa tích) đang ở Internet bật chặn: từ chối (không tự khoá mình ra ngoài)", r.Error);
+            r = await us.LuuCaiDatDangNhapAsync(true, " 14.224.175.61 ;10.8.0.0/24 ", 2, "8.8.8.8");
+            Ok(r.Success, "Admin CÓ tích đang ở Internet bật chặn: được", r.Error);
+            var rowChan = db.SystemSettings.List.SingleOrDefault(x => x.SettingKey == MangNoiBo.KeyChan);
+            var rowIp = db.SystemSettings.List.SingleOrDefault(x => x.SettingKey == MangNoiBo.KeyIpThem);
+            Ok(rowChan?.SettingValue == "1" && rowChan.UpdatedBy == "admin2" && rowIp?.SettingValue == "14.224.175.61, 10.8.0.0/24", "Ghi 2 dòng SystemSettings: công tắc = 1, IP thêm gọn 1 dòng, người sửa", $"{rowChan?.SettingValue} | {rowChan?.UpdatedBy} | {rowIp?.SettingValue}");
+            Ok((await MangNoiBo.DocAsync(db)).ChanInternet, "Lưu xong có hiệu lực ngay (xoá bộ nhớ đệm)");
+
+            Ok(!await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "8.8.8.8"), "BẬT: phiên người chưa tích mang ra Internet → hết hiệu lực (đăng xuất)");
+            Ok(!await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), ""), "BẬT: request không đọc được IP → hết hiệu lực");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "192.168.1.30"), "BẬT: phiên người chưa tích trong LAN xưởng → còn hiệu lực");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "10.8.0.44"), "BẬT: IP trong dải thêm 10.8.0.0/24 → mạng xưởng");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), null), "BẬT: mạch Blazor kiểm 1 phút (không có IP) → không xét luật Internet");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("6", "sep", "GC"), "8.8.8.8"), "BẬT: người có tích ở Internet → còn hiệu lực");
+            Ok(!await AuthGuard.IsStillValidAsync(db, P("1", "admin", "ADMIN"), "8.8.8.8"), "BẬT: ADMIN chưa tích ở Internet → hết hiệu lực (admin cũng theo ô tích)");
+            Ok(await AuthGuard.IsStillValidAsync(db, P("1", "admin", "ADMIN"), "127.0.0.1"), "BẬT: ADMIN vào từ chính máy chủ (remote vào server) → luôn được");
+            Ok(!await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "KHO"), "192.168.1.30"), "Luật cũ vẫn chạy: đổi nhóm → hết hiệu lực dù ở LAN");
+
+            // bộ nhớ đệm 15 giây: sửa thẳng DB không qua trang → request kế vẫn theo bản cũ tới khi hết hạn / Admin lưu
+            rowChan!.SettingValue = "0";
+            Ok((await MangNoiBo.DocAsync(db)).ChanInternet, "Sửa DB tay: trong 15 giây vẫn theo bản đã đọc (không đọc DB mỗi request)");
+            Ok(!(await MangNoiBo.DocAsync(db, boQuaCache: true)).ChanInternet, "Trang Cài đặt đọc thẳng DB: thấy bản mới");
+            rowChan.SettingValue = "1"; MangNoiBo.XoaCache();
+
+            // ô tích theo từng user (UserService.UpdateUserAsync)
+            r = await us.UpdateUserAsync(new User { UserId = 5, Username = "gc01", FullName = "GC", GroupId = 2, IsActive = true, AllowInternet = true }, 1, "192.168.1.9");
+            Ok(r.Success && u5.AllowInternet && u5.PIN == "1234", "Admin tích \"Vào từ Internet\" cho gc01: lưu được, PIN giữ nguyên", r.Error);
+            Ok(await AuthGuard.IsStillValidAsync(db, P("5", "gc01", "GC"), "8.8.8.8"), "Sau khi tích: gc01 dùng được từ Internet");
+            r = await us.UpdateUserAsync(new User { UserId = 5, Username = "gc01", FullName = "GC", GroupId = 2, IsActive = true, AllowInternet = false }, 2, "8.8.8.8");
+            Ok(r.Success && !u5.AllowInternet, "Admin ở Internet bỏ tích của NGƯỜI KHÁC: được", r.Error);
+            var u2 = db.Users.List.Single(x => x.UserId == 2);
+            r = await us.UpdateUserAsync(new User { UserId = 2, Username = "admin2", FullName = "Admin 2", GroupId = 1, IsActive = true, AllowInternet = false }, 2, "8.8.8.8");
+            Ok(!r.Success && u2.AllowInternet && r.Error!.Contains("Vào từ mạng xưởng"), "Admin ở Internet bỏ tích của CHÍNH MÌNH khi đang bật chặn: từ chối (không tự khoá)", r.Error);
+            r = await us.UpdateUserAsync(new User { UserId = 2, Username = "admin2", FullName = "Admin 2", GroupId = 1, IsActive = true, AllowInternet = false }, 2, "192.168.1.9");
+            Ok(r.Success && !u2.AllowInternet, "Admin ở mạng xưởng bỏ tích của chính mình: được", r.Error);
+            r = await us.UpdateUserAsync(new User { UserId = 2, Username = "admin2", FullName = "Admin 2", GroupId = 1, IsActive = true, AllowInternet = true }, 1, null);
+            Ok(r.Success && u2.AllowInternet, "Không biết IP (null): lưu bình thường", r.Error);
+            r = await us.CreateUserAsync(new User { Username = "moi01", FullName = "Mới", GroupId = 2, AllowInternet = true }, "matkhau1", 1);
+            var uMoi = db.Users.List.SingleOrDefault(x => x.Username == "moi01");
+            Ok(r.Success && uMoi != null && uMoi.AllowInternet, "Tạo user mới có tích \"Vào từ Internet\": lưu đúng", r.Error);
+            r = await us.CreateUserAsync(new User { Username = "moi02", FullName = "Mới 2", GroupId = 2 }, "matkhau2", 1);
+            Ok(r.Success && db.Users.List.Single(x => x.Username == "moi02").AllowInternet == false, "Tạo user mới không tích: mặc định chỉ mạng xưởng", r.Error);
+
+            r = await us.LuuCaiDatDangNhapAsync(false, "", 1, "8.8.8.8");
+            Ok(r.Success && !(await MangNoiBo.DocAsync(db)).ChanInternet && await AuthGuard.IsStillValidAsync(db, P("1", "admin", "ADMIN"), "8.8.8.8"),
+               "TẮT chặn (kể cả từ Internet, admin chưa tích): được, ai cũng dùng lại được ngay", r.Error);
+            MangNoiBo.XoaCache();   // không để cài đặt ca này lọt sang ca / kịch bản khác
+        }
+
         Console.WriteLine(fails == 0 ? "\nKẾT QUẢ: ĐẠT hết" : $"\nKẾT QUẢ: {fails} SAI");
         return fails == 0 ? 0 : 1;
     }
