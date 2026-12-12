@@ -837,7 +837,7 @@ else
                     </div>
                 }
                 @* [GC-SUA-TAI-CHO] Kết quả sửa + lần KCS xác nhận *@
-                @foreach (var rp in _repairLogs.Where(x => LogCaseOk(x.NgCaseId)))
+                @foreach (var rp in _repairLogs.Where(RepairCardOk))   @* [PH1112C-LS-GOP] Kết quả sửa đã gộp vào thẻ phiếu cùng lần lưu: không hiện thẻ riêng *@
                 {
                     @RepairLogBlock(rp)
                 }
@@ -950,6 +950,10 @@ else
                         @if (tx.NgCaseId != null)
                         {
                             <div class="small mb-2">@CaseChip(tx.NgCaseId)</div>   @* [VULOI] *@
+                        }
+                        @if (LogMergedRepair(tx.HandoverTxId) is { } mrp)
+                        {
+                            @RepairLogBlock(mrp, true)   @* [PH1112C-LS-GOP] Kết quả sửa cùng lần lưu "Sửa đạt → giao đến" (mockup D6: 1 dòng) *@
                         }
                         @if (tx.QtyClosed > 0)
                         {
@@ -1844,7 +1848,8 @@ else
     int OrdRp(long id) => _logOrd.TryGetValue("R" + id, out var o) ? o : 0;
     int OrdTx(long id) => _logOrd.TryGetValue("T" + id, out var o) ? o : 0;
     bool LogCaseOk(long? caseId) => _logCase == null || caseId == _logCase;
-    bool TxCaseOk(HandoverLogItem t) => _logCase == null || t.NgCaseId == _logCase || t.Receives.Any(r => r.NgCaseId == _logCase);
+    bool TxCaseOk(HandoverLogItem t) => _logCase == null || t.NgCaseId == _logCase || t.Receives.Any(r => r.NgCaseId == _logCase)
+        || LogMergedRepair(t.HandoverTxId)?.NgCaseId == _logCase;   // [PH1112C-LS-GOP rà độc lập T1] phiếu Hàng mới Kho (không mang vụ) gộp Kết quả sửa của vụ đang lọc: vẫn hiện thẻ
     void RebuildLogOrder()
     {
         var all = new List<(string Key, DateTime At)>();
@@ -2109,11 +2114,35 @@ else
         }
     };
 
-    /// <summary>[GC-SUA-TAI-CHO] 1 Kết quả sửa + các lần KCS xác nhận trong Lịch sử phiếu.</summary>
-    RenderFragment RepairLogBlock(HandoverRepairItem r) => __builder =>
+    // ── [PH1112C-LS-GOP 2026-12-11] Lịch sử phiếu: Kết quả sửa + phiếu giao phần đạt ghi cùng 1 lần lưu ("Sửa đạt → giao đến") hiện 1 thẻ (thẻ phiếu,
+    //   khối Kết quả sửa bên trong, giữ nguyên mọi nút huỷ). Ghép = HandoverForm.LogRepairMerge (tính lại khi danh sách đổi). Chỉ hiển thị.
+    //   Nguồn: CLAUDE (ghi nhớ [XL-TU-SUA-HIEN] 11/12) theo mockup D6 (khách tích Đúng 23/11); HÙNG 11/12 19:08 OK gói PH1112c. ──
+    List<HandoverLogItem>? _lmTx; List<HandoverRepairItem>? _lmRp; Dictionary<long, long> _lmMap = new(); HashSet<long> _lmRps = new();
+    Dictionary<long, long> LogMergeMap()
     {
-        <div class="border-bottom p-3 @(r.IsVoided ? "bg-light" : "")" style="border-left:3px solid #15803d;order:@OrdRp(r.Id)" @key="r.Id">
+        if (!ReferenceEquals(_lmTx, _logItems) || !ReferenceEquals(_lmRp, _repairLogs))
+        {
+            _lmTx = _logItems; _lmRp = _repairLogs;
+            _lmMap = HandoverForm.LogRepairMerge(_logItems, _repairLogs);
+            _lmRps = _lmMap.Values.ToHashSet();
+        }
+        return _lmMap;
+    }
+    bool LogMergedRp(long repairId) { LogMergeMap(); return _lmRps.Contains(repairId); }
+    bool RepairCardOk(HandoverRepairItem r) => LogCaseOk(r.NgCaseId) && !LogMergedRp(r.Id);
+    HandoverRepairItem? LogMergedRepair(long txId) => LogMergeMap().TryGetValue(txId, out var rid) ? _repairLogs.FirstOrDefault(x => x.Id == rid) : null;
+    string RepairBlockClass(HandoverRepairItem r, bool inner) => inner ? "border rounded p-2 mb-2" + (r.IsVoided ? " bg-light" : "") : "border-bottom p-3" + (r.IsVoided ? " bg-light" : "");
+    string RepairBlockStyle(HandoverRepairItem r, bool inner) => inner ? "border-left:3px solid #15803d !important;background:#f6fbf7" : $"border-left:3px solid #15803d;order:{OrdRp(r.Id)}";
+
+    /// <summary>[GC-SUA-TAI-CHO] 1 Kết quả sửa + các lần KCS xác nhận trong Lịch sử phiếu. [PH1112C-LS-GOP] inner = khối nằm trong thẻ phiếu cùng lần lưu.</summary>
+    RenderFragment RepairLogBlock(HandoverRepairItem r, bool inner = false) => __builder =>
+    {
+        <div class="@RepairBlockClass(r, inner)" style="@RepairBlockStyle(r, inner)" @key="r.Id">
             <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                @if (inner)
+                {
+                    <span class="small text-muted">Cùng lần lưu:</span>
+                }
                 <span class="small text-muted">Kết quả sửa #@r.Id</span>
                 <span class="badge @(r.IsVoided ? "bg-secondary" : "bg-success")">@HandoverLedgerService.GroupLabel(r.GroupCode) · sửa tại nhóm</span>
                 <span class="small text-muted">@r.CreatedAt.ToString("dd/MM/yyyy HH:mm")</span>

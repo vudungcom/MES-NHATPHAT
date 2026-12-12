@@ -91,7 +91,7 @@ if os.path.exists(kq) and 'TuXacNhanSuaDat' in open(kq).read():
 hs=d+'/Services/HandoverService.cs'
 if os.path.exists(hs) and 'TuLapPhieuTraNg' in open(hs).read():
     s=s.replace("        await HarnessSeed.RunAsync(db);   // [harness]","        MES.Web.Services.HandoverService.TuLapPhieuTraNg = true;   // [harness][TH23-KN] seed kiểu cũ\n        await HarnessSeed.RunAsync(db);   // [harness]\n        MES.Web.Services.HandoverService.TuLapPhieuTraNg = Environment.GetEnvironmentVariable(\"HARNESS_KN\") != \"1\";   // [harness][TH23-KN]",1)
-    s=s.replace("app.UseStaticFiles();","app.MapPost(\"/harness/tulap\", (bool v) => { MES.Web.Services.HandoverService.TuLapPhieuTraNg = v; return Results.Json(new { tulap = v }); });   // [harness][TH23-KN]\napp.UseStaticFiles();",1)
+    s=s.replace("app.UseStaticFiles();","app.MapPost(\"/harness/tulap\", (bool v) => { MES.Web.Services.HandoverService.TuLapPhieuTraNg = v; return Results.Json(new { tulap = v }); });   // [harness][TH23-KN]\napp.MapPost(\"/harness/lsgop\", async (AppDbContext d, int det, long vu, int pass) => { var r = await new MES.Web.Services.HandoverService(d).SaveFormAsync(new MES.Web.Services.FormGiaoRequest { KhPlanDetailId = det, UserId = d.Users.List.First(u => u.Username == \"admin\").UserId, Group = \"KHO\", Kind = MES.Web.Services.HandoverForm.Loi, Pos = \"TONLOI\", CaseId = vu, Action = MES.Web.Services.HandoverForm.ASua, Pass = pass, SuaTo = \"GC\" }); return Results.Json(new { ok = r.Ok, err = r.Error }); });   // [harness][PH1112C-LS-GOP] drive_th23 A5: Kho tự sửa đạt + Đạt → giao đến Gia công (form thật)\napp.UseStaticFiles();",1)
     assert "TuLapPhieuTraNg = true" in s
 assert "HarnessSeed.RunAsync" in s and "/harness/dump" in s
 open(p,'w').write(s)

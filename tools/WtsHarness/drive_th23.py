@@ -4,6 +4,9 @@
 #   A2 lưu được; DB: KHÔNG có phiếu trả tự lập (NG_RETURN / SourceReceiveId), 1 lần nhận 17 + 3
 #   A3 Lịch sử phiếu: dòng lần nhận ghi "không nhận" (không "phiếu trả")
 #   A4 trang không lỗi; sổ cân, 0 ô âm (harness/ledger)
+#   A5 [PH1112C-LS-GOP 2026-12-11] Kho tự sửa đạt 2 chiếc lỗi đó + "Đạt → giao đến" Gia công (form thật qua POST /harness/lsgop) → Lịch sử phiếu hiện 1 THẺ:
+#      thẻ phiếu Kho → Gia công 2 có khối "Cùng lần lưu: Kết quả sửa #…" (+ nút Huỷ Kết quả sửa), không còn thẻ "Kết quả sửa" rời (mockup D6: 1 dòng);
+#      lọc theo mã vụ vẫn thấy thẻ đó (rà độc lập T1)
 #   Số từng ô bảng (Hien*) kiểm ở GiaoNhanFuzz th23 (cùng thuộc tính trang đọc). Nguồn: KHÁCH 11/12 (PH1112_TH3); HÙNG 11/12 14:30.
 # Chạy: python3 drive_th23.py <port> <nhãn>   (rundrv.sh /tmp/h 5131 drive_th23.py new)
 import sys, asyncio, json, urllib.request
@@ -98,6 +101,33 @@ async def main():
         lt = await modal(pg).inner_text()
         ok("không nhận" in lt and "phiếu trả" not in lt.lower().replace("không lập phiếu trả", ""), "A31 Lịch sử: lần nhận ghi 'không nhận', không có phiếu trả", lt[:1500])
         await pg.screenshot(path=f"th23_{OUT}.png")
+        while await pg.locator(".mes-modal").count():
+            await modal(pg).locator("button.btn-close").first.click(); await pg.wait_for_timeout(600)
+
+        print("[A5] [PH1112C-LS-GOP] Kho tự sửa đạt 2 + Đạt → giao đến Gia công: Lịch sử 1 thẻ")
+        try:
+            vu = max(c["ngCaseId"] for c in get("/harness/dump")["cases"] if c["khPlanDetailId"] == ids[po] and c["originKind"] == "NHAN")
+            r5 = post(f"/harness/lsgop?det={ids[po]}&vu={vu}&pass=2")
+            txs, _ = txs_of(po)
+            p5 = [x for x in txs if x["fromGroupCode"] == "KHO" and float(x["qtyIssued"]) == 2]
+            ok(r5.get("ok") and len(p5) == 1, "A50 lưu: Kết quả sửa Kho đạt 2 + phiếu Kho → Gia công Hàng mới 2", [r5, txs])
+            await pg.reload(); await pg.wait_for_timeout(4000)
+            await row(pg, po).locator("button[title='Lịch sử phiếu']").first.click(); await pg.wait_for_timeout(1800)
+            cards = await modal(pg).evaluate("""m => { const c = m.querySelector('div[style="display:flex;flex-direction:column"]'); if (!c) return [];
+                return Array.from(c.children).map(e => e.innerText.replace(/\\s+/g, ' ').trim()); }""")
+            rp_cards = [c for c in cards if c.startswith("Kết quả sửa #")]
+            tx5 = [c for c in cards if c.startswith(f"#{p5[0]['handoverTxId']} ")] if p5 else []
+            ok(not rp_cards, "A51 không còn thẻ \"Kết quả sửa\" rời", cards)
+            ok(len(tx5) == 1 and "Cùng lần lưu:" in tx5[0] and "Kết quả sửa #" in tx5[0] and "Huỷ Kết quả sửa" in tx5[0] and "Giao: 2 chiếc" in tx5[0],
+               "A52 thẻ phiếu Kho → Gia công 2 có khối \"Cùng lần lưu: Kết quả sửa #…\" + nút Huỷ Kết quả sửa", tx5 or cards)
+            ok(len(cards) == 2, "A53 Lịch sử 2 thẻ: phiếu 20 · phiếu 2 (gộp Kết quả sửa) — trước gộp là 3", cards)
+            # [rà độc lập T1] lọc theo mã vụ: phiếu Hàng mới Kho không mang vụ nhưng gộp Kết quả sửa của vụ → thẻ vẫn hiện (không mất Kết quả sửa / nút huỷ)
+            await modal(pg).locator("select.form-select").first.select_option(value=str(vu)); await pg.wait_for_timeout(1500)
+            cf = await modal(pg).evaluate("""m => { const c = m.querySelector('div[style="display:flex;flex-direction:column"]'); if (!c) return [];
+                return Array.from(c.children).map(e => e.innerText.replace(/\\s+/g, ' ').trim()); }""")
+            ok(any("Cùng lần lưu:" in c and "Kết quả sửa #" in c and "Huỷ Kết quả sửa" in c for c in cf), "A54 lọc mã vụ: thẻ phiếu gộp vẫn hiện Kết quả sửa + nút huỷ", cf)
+        except Exception as e:
+            ok(False, "A5! lỗi bấm", e)
         ok(not errs, "A4 trang không lỗi", errs)
     print(f"\nKẾT QUẢ {OUT}: " + ("ĐẠT hết" if fails == 0 else f"{fails} SAI"))
 

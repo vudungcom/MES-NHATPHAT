@@ -47,6 +47,7 @@
     <Compile Include="../../MES.Web/Services/DepartmentService.cs" />   <!-- [PHAT-HIEN-0311] kịch bản auth U9: quyền Sơ đồ tổ chức + ảnh đại diện -->
     <Compile Include="../BackfillNghi/BackfillCore.cs" />
     <Compile Include="../../MES.Web/Services/LedgerQtyText.cs" />
+    <Compile Include="../QuetSo/RangBuocCore.cs" />   <!-- [PH1112C-RANGBUOC 2026-12-11] danh sách thử ràng buộc CHECK (kịch bản quet Q7) -->
     <Compile Include="../QuetSo/QuetCore.cs" />   <!-- [RA-SOCHUNG] công cụ quét DB chỉ đọc — kịch bản quet -->   <!-- [WTS-PANEL-QTY] chữ / số badge dùng chung tab KH + trang WTS -->   <!-- [WTS-SVC] phần lưu WTS thật -->
     <Compile Include="../../MES.Web/Services/NgCaseService.cs" />
     <Compile Include="../../MES.Web/Services/KhPlanService.cs" />

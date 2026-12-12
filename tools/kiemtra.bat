@@ -1,7 +1,8 @@
 @echo off
 rem ===========================================================================================
 rem  [KIEMTRA 2026-11-01] Chay KIEM TRA DAY DU bo kiem GiaoNhanFuzz tren may Hung (nhanh hon may Claude 2 nhan)
-rem  - KHONG dung SQL, KHONG dung du lieu server: DB gia trong bo nho.
+rem  - Bo kiem dung DB gia trong bo nho. Rieng buoc [1c] [PH1112C-RANGBUOC] DOC (khong ghi) rang buoc CHECK cua DB trong MES.Web\appsettings.json
+rem    (QuetSo --rangbuoc: SELECT tren VALUES, giao dich Rollback); khong noi duoc DB = CANH BAO, khong tinh SAI. Them ~1 phut build QuetSo.
 rem  - Chay trong THU MUC CLONE RIENG (vd D:\MES\claude-work\mes-prototype\tools), KHONG chay trong thu muc
 rem    app 5000 dang "dotnet watch" (sua / build o do = app that nap code ngay).
 rem  - Ket qua: tools\ketqua_kiemtra_<ngay gio>.txt  -> gui file nay cho Claude.
@@ -75,6 +76,14 @@ rem [KIEM-TONG 2026-11-01] So phep kiem: moi tag sua trong MES.Web phai co ca ki
 echo [1b] Doi chieu danh muc kiem (tools\DanhMucKiem.txt)...
 dotnet bin2\GiaoNhanFuzz.dll danhmuc >> "%OUT%" 2>&1
 set RC_DM=%errorlevel%
+rem [PH1112C-RANGBUOC 2026-12-11] Thu rang buoc CHECK cua DB THAT (QuetSo --rangbuoc, CHI DOC: SELECT tren VALUES, giao dich Rollback) voi moi gia tri code ghi
+rem   (gia tri lay tu hang trong code) -> goi moi them gia tri (o / loai phieu / nguon / loai vu) ma quen SQL thi SAI o day. Ma 1 = SAI; khong noi duoc DB = CANH BAO (khong tinh SAI).
+echo [1c] Thu rang buoc CHECK cua DB that (QuetSo --rangbuoc, chi doc)...
+pushd "%~dp0QuetSo"
+dotnet run -c Release -- --rangbuoc >> "%OUT%" 2>&1
+set RC_RB=%errorlevel%
+popd
+if not "%RC_RB%"=="0" if not "%RC_RB%"=="1" echo CANH BAO: khong chay duoc thu rang buoc DB (ma %RC_RB%) - xem dong tren; khong tinh SAI>> "%OUT%"
 echo [2/2] Chay 8 kich ban + %PO% PO x %OPS% thao tac (song song theo so nhan may)...
 if "%TREO_PHUT%"=="" set "TREO_PHUT=20"
 dotnet bin2\GiaoNhanFuzz.dll nang %PO% %OPS% %SEED% >> "%OUT%" 2>&1
@@ -87,6 +96,7 @@ dotnet bin2\GiaoNhanFuzz.dll nang %PO% %OPS% %SEED2% >> "%OUT%" 2>&1
 set RC=%errorlevel%
 :sau_luot2
 if not "%RC_DM%"=="0" if "%RC%"=="0" set RC=%RC_DM%
+if "%RC_RB%"=="1" if "%RC%"=="0" set RC=1
 findstr /c:"  TREO  " "%OUT%" >nul && set RC=TREO
 
 echo.>> "%OUT%"

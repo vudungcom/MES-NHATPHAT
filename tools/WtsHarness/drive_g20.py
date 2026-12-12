@@ -14,6 +14,7 @@
 #     V1 PO-G20F (Workflow OFF, có ô âm) → khung ghi "PO tắt Workflow — ô âm có thể do nhập / giao vượt (chỉ cảnh báo, không chặn)" (trước: không nói, chỉ "có ô âm")
 #     V3 PO-G20G (Workflow OFF nhưng cân, không ô âm) → không có chữ đó · V5 PO-G20L (OFF, khung lệch, không ô âm — ghi thẳng DB) → đỏ "lệch", không chữ đó · V4 PO-G20H (ô âm từ lúc OFF, nay ON) → "có ô âm", không chữ đó · V2 PO-G20 (Workflow ON) → không có chữ đó
 # Chạy trên harness VỪA khởi động: python3 drive_g20.py <port> <nhãn>   (bản Gói 19 486fa57 phải SAI ở L11 / V1; L8–L10, L12, L13 = ca kiểm mới, bản cũ cũng ĐẠT)
+# [PH1112C-LS-GOP 2026-12-11] L8 đáp án đổi (L8a mới): Kết quả sửa cùng lần lưu "Sửa đạt → giao đến" gộp trong thẻ phiếu.
 # [D6-LS-VIEC 2026-11-26] đáp án đổi theo khách (mockup dòng 6, tích Đúng 23/11): Lịch sử phiếu ghi việc theo tên nút mới — chữ ô cũ chuyển vào chú thích rê chuột.
 import sys, asyncio, json, re, urllib.request
 from playwright.async_api import async_playwright
@@ -66,6 +67,11 @@ async def main():
             m = pg.locator(".mes-modal").last
             items = await m.evaluate(LOG_JS) or []
             seq = sd["seq"]
+            # [PH1112C-LS-GOP 2026-12-11] đáp án đổi: Kết quả sửa ghi cùng lần lưu "Sửa đạt → giao đến" với phiếu nằm TRONG thẻ phiếu đó ("Cùng lần lưu: Kết quả sửa #k"),
+            #   không còn thẻ riêng (mockup D6: 1 dòng). Seed G20 có đúng 1 cặp (Kết quả sửa #1 + phiếu Gia công → HTSP ô Hàng lỗi đã xử lý).
+            gop = [k for k in seq if k.startswith("Kết quả sửa #") and any(x.startswith("#") and "Cùng lần lưu:" in x and (k.strip() + " ") in x for x in items)]
+            ok(len(gop) == 1, "L8a Lịch sử: 1 Kết quả sửa gộp trong thẻ phiếu cùng lần lưu (Sửa đạt → giao đến)", {"gop": gop, "trang": [x[:60] for x in items]})
+            seq = [k for k in seq if k not in gop]
             ok(len(items) == len(seq) and all(x.startswith(k) for x, k in zip(items, seq)) and sum(k.startswith("Phiếu bù") for k in seq) == 2,
                "L8 Cũ → mới: 2 phiếu bù xếp chung với phiếu / báo lỗi / Kết quả sửa đúng giờ lập", {"seq": seq, "trang": [x[:40] for x in items]})
             bus = [x for x in items if x.startswith("Phiếu bù")]

@@ -767,6 +767,38 @@ namespace MES.Web.Services
             }
         }
 
+        // ── [PH1112C-LS-GOP 2026-12-11] Lịch sử phiếu: 1 lần lưu "Sửa tại bộ phận mình / XXN KH" có "Sửa đạt → giao đến" ghi 2 chứng từ trong cùng giao dịch
+        //   Nguồn: CLAUDE (ghi nhớ [XL-TU-SUA-HIEN] 11/12); HÙNG 11/12 19:08 OK gói PH1112c.
+        //   (Kết quả sửa + phiếu giao phần đạt — HandoverService.RepairGiveInFormAsync) → trang hiện 1 thẻ (phiếu, kèm khối Kết quả sửa bên trong) thay 2 thẻ rời.
+        //   Mockup D6 (khách tích Đúng 23/11): 1 dòng "Sửa đạt — trả nơi báo lỗi". Cùng cách [N18-TRAVE] gộp phiếu tự trả vào dòng Kết quả sửa (sát giờ ≤ 10 s).
+        //   Ghép: phiếu không tự lập / không LOIV / không phôi bù, cùng người lập, cùng nhóm giao = nhóm sửa, cùng trạng thái huỷ, lập trong 5 s sau Kết quả sửa,
+        //   số phiếu (gồm phần đã huỷ chưa nhận) ≤ số đạt còn chưa ghép, và (a) phiếu ô Hàng lỗi đã xử lý → ô Hàng lỗi đã xử lý cùng mã vụ; hoặc (b) Kho sửa đạt chiếc
+        //   bên kia chưa từng nhận → phiếu Hàng mới (không mang mã vụ). Không ghép được → 2 thẻ như cũ. CHỈ HIỂN THỊ — không đổi sổ / số / luật / nút huỷ.
+        /// <summary>[PH1112C-LS-GOP] Phiếu → Kết quả sửa sinh cùng lần lưu (Id phiếu → Id Kết quả sửa).</summary>
+        public static Dictionary<long, long> LogRepairMerge(IEnumerable<HandoverLogItem> txs, IEnumerable<HandoverRepairItem> repairs)
+        {
+            var map = new Dictionary<long, long>();
+            var used = new Dictionary<long, decimal>();
+            var rps = repairs.ToList();
+            foreach (var t in txs.OrderBy(x => x.IssuedAt).ThenBy(x => x.HandoverTxId))
+            {
+                if (t.SourceReceiveId != null || t.TraVe || t.BuVu) continue;
+                bool xl = t.Purpose == HandoverPurpose.RepairReturn && t.FromCell == HandoverCell.Xl && t.ToCell == HandoverCell.Xl && t.NgCaseId != null;
+                bool khoMoi = t.FromGroupCode == "KHO" && t.Purpose == HandoverPurpose.New && t.FromCell == HandoverCell.Moi && t.NgCaseId == null;
+                if (!xl && !khoMoi) continue;
+                var q = t.QtyIssued + t.QtyClosed;
+                var rp = rps.Where(r => r.GroupCode == t.FromGroupCode && r.CreatedBy == t.IssuedBy && r.IsVoided == t.IsVoided
+                                        && r.CreatedAt <= t.IssuedAt && (t.IssuedAt - r.CreatedAt).TotalSeconds <= 5   // [PH1112C-LS-GOP rà độc lập L4] 5 s (cùng giao dịch ~ms; N18 dùng 10 s)
+                                        && (xl ? r.NgCaseId == t.NgCaseId : r.SourceCell == HandoverCell.Loi)
+                                        && r.QtyPass - (used.TryGetValue(r.Id, out var u) ? u : 0m) >= q)
+                            .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).FirstOrDefault();
+                if (rp == null) continue;
+                map[t.HandoverTxId] = rp.Id;
+                used[rp.Id] = (used.TryGetValue(rp.Id, out var u0) ? u0 : 0m) + q;
+            }
+            return map;
+        }
+
         public record FormBtn(string Code, string Label, bool On, string Why);
 
         /// <summary>[XL-TRA-NOILOI] Mặc định trả lại hàng đã sửa bị hỏng lại = bộ phận làm lỗi (không trả được thì nhóm đầu trong danh sách được trả). Chuyển từ GiaoXuLyModal (N23).</summary>

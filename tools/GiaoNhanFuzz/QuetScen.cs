@@ -287,6 +287,26 @@ public static class QuetScen
             Ok(tx.Contains("(PHIEU_CHO_O_DAT, lọc trước khi lên máy khách): 0 phiếu · 0 PO") && tx.Contains("(TRA_VE_NHOM_LA, ghi ngoài phần mềm): CÓ — báo Claude"),
                "File kết quả in 2 mục mới", string.Join(" / ", tx.Split('\n').Where(l => l.Contains("PHIEU_CHO") || l.Contains("TRA_VE"))));
         }
+        Console.WriteLine("[Q7] [PH1112C-RANGBUOC] danh sách thử ràng buộc CHECK của DB lấy từ code (trạm lệnh rangbuoc / kiemtra [1c] chạy trên DB thật)");
+        {
+            var l = QuetSo.RangBuocCore.DanhSach();
+            bool Has(string rb, params object?[] v) => l.Any(t => t.RangBuoc == rb && t.GiaTri.SequenceEqual(v));
+            Ok(Has("CK_HandoverTransactions_FromCell", HandoverCell.Xl) && Has("CK_HandoverTransactions_ToCell", HandoverCell.LoiVe) && Has("CK_HandoverTransactions_ToCell", HandoverCell.BuVu)
+               && Has("CK_NgCases_OriginKind", NgOrigin.WtsBao) && Has("CK_HandoverNgReports_Source", "GC", HandoverNgSource.NgW) && Has("CK_HandoverReceives_ToCell", HandoverCell.Xl),
+               "Q7a có đủ 4 giá trị từng làm khách \"Chưa lưu được\" 11/12 (FromCell XL, ToCell LOIV / XLBU, OriginKind WTSBL) + nguồn NGW",
+               $"{l.Count} phép");
+            Ok(!l.Any(t => t.GiaTri.Contains(HandoverCell.LamHo)) && !Has("CK_HandoverReceives_ToCell", HandoverCell.LoiVe) && !Has("CK_HandoverReceives_ToCell", HandoverCell.BuVu)
+               && !Has("CK_HandoverNgReports_Source", "KHO", HandoverNgSource.Chua) && !Has("CK_HandoverNgReports_Source", "GC", HandoverNgSource.Phoi),
+               "Q7b không thử giá trị code không ghi (ô LAMHO chỉ trong sổ; lần nhận ghi ô chỉ định thật LOI / XL; Kho chỉ nguồn Phôi)");
+            Ok(QuetSo.RangBuocCore.Consts(typeof(NgOrigin)).OrderBy(x => x).SequenceEqual(new[] { "BAOLOI", "NHAN", "NHANLOI", "TRALOI", "WTS", "WTSBL" })
+               && QuetSo.RangBuocCore.Consts(typeof(HandoverCell), QuetSo.RangBuocCore.CellChiTrongSo).OrderBy(x => x).SequenceEqual(new[] { "LOI", "LOIV", "MOI", "SUA", "XL", "XLBU" }),
+               "Q7c giá trị lấy bằng phản chiếu hằng code (NgOrigin 6, HandoverCell 6 ô ghi DB) — gói sau thêm hằng mới thì bộ thử tự có");
+            var t0 = l.First(t => t.RangBuoc == "CK_HandoverTransactions_FromGroupCode");
+            var q = QuetSo.RangBuocCore.Sql("([FromGroupCode]<>[ToGroupCode])", t0);
+            Ok(q == "SELECT COUNT(*) FROM (VALUES (@p0, @p1)) x([FromGroupCode], [ToGroupCode]) WHERE NOT (([FromGroupCode]<>[ToGroupCode]))" && l.Count >= 151
+               && l.Select(t => t.RangBuoc + "|" + t.GiaTriText).Distinct().Count() == l.Count,
+               $"Q7d câu thử dạng SQL 24 phần C (tham số, NOT định nghĩa) · {l.Count} phép ≥ 151 của SQL 24 · không trùng", q + $" · {l.Count}");
+        }
         Console.WriteLine(fails == 0 ? "\nKẾT QUẢ: ĐẠT hết" : $"\nKẾT QUẢ: SAI {fails}");
         return fails == 0 ? 0 : 1;
     }

@@ -218,6 +218,24 @@ namespace MES.Web.Services
                 string Join(Dictionary<string, decimal> d, Func<string, string>? suffix = null)
                     => string.Join(" → ", d.Where(x => x.Value != 0).OrderBy(x => order.IndexOf(x.Key) < 0 ? 99 : order.IndexOf(x.Key))
                                            .Select(x => $"{GL(x.Key)} {x.Value:0.##}" + (suffix?.Invoke(x.Key) ?? "")));
+                // [PH1112C-NGTRACE-KN 2026-12-11] CHỈ CHỮ — cột "Nhận lỗi": phần chiếc lỗi lúc nhận mà bên nhận không nhận (chặng "KN" — cùng điều kiện sổ
+                //   HandoverLedgerService.IsKn, ghi ở NgBack) đang ở ô Hàng lỗi bên giao → ghi "Kho giữ 3 (không nhận lúc nhận)" thay "Kho 3" (người xem tưởng Kho nhận lại 3).
+                //   Số không đổi (cs.NhanLoi). Nguồn: CLAUDE (rà độc lập TH23 11/12 Thấp 5); HÙNG 11/12 19:08 OK gói PH1112c.
+                string NhanLoiText()
+                {
+                    var knBy = cs.Hops.Where(h => h.Kind == "KN").GroupBy(h => h.Group).ToDictionary(x => x.Key, x => x.Sum(h => h.Qty));
+                    return string.Join(" → ", cs.NhanLoi.Where(x => x.Value != 0).OrderBy(x => order.IndexOf(x.Key) < 0 ? 99 : order.IndexOf(x.Key)).Select(x =>
+                    {
+                        var tu = cs.TuXuLy.Contains(x.Key);
+                        var kn = Math.Min(Math.Max(0, x.Value), knBy.TryGetValue(x.Key, out var q) ? q : 0m);
+                        var rest = x.Value - kn;
+                        var parts = new List<string>();
+                        // [PH1112C-NGTRACE-KN rà độc lập L7] đã tự xử lý thì không ghi "giữ" (chiếc có thể đã đi) — "Kho 3 (không nhận lúc nhận, ở lại Kho rồi tự xử lý)"
+                        if (kn > 0) parts.Add(tu ? $"{GL(x.Key)} {kn:0.##} (không nhận lúc nhận, ở lại {GL(x.Key)} rồi tự xử lý)" : $"{GL(x.Key)} giữ {kn:0.##} (không nhận lúc nhận)");
+                        if (rest != 0) parts.Add($"{GL(x.Key)} {rest:0.##}" + (tu ? " (tự xử lý)" : ""));
+                        return string.Join(" + ", parts);
+                    }));
+                }
                 var held = cs.Held.Where(x => x.Value != 0).OrderBy(x => order.IndexOf(x.Key.Split('|')[0]))
                     .Select(x => { var p = x.Key.Split('|'); return $"{GL(p[0])} {x.Value:0.##}" + (p[1] == HandoverCell.Sua ? " (hàng sửa)" : p[1] == HandoverCell.Xl ? " (đã sửa, chờ trả)" : ""); });   // [SUA-XL-GIU]
                 var t = new NgCaseTrace
@@ -227,7 +245,7 @@ namespace MES.Web.Services
                     At = cs.At, Who = cs.Who, SinhRa = cs.SinhRa,
                     PhatHien = cs.DetectGroup == null ? "—" : GL(cs.DetectGroup) + (string.IsNullOrEmpty(cs.DetectNc) ? "" : " " + (cs.DetectGroup == "GC" ? HandoverLedgerService.NcName(cs.DetectNc) : cs.DetectNc)),
                     GayLoi = cs.Cause == null ? "" : HandoverNgSource.CauseLabel(cs.Cause),
-                    NhanLoi = string.Join(" · ", new[] { Join(cs.NhanLoi, g => cs.TuXuLy.Contains(g) ? " (tự xử lý)" : ""),
+                    NhanLoi = string.Join(" · ", new[] { NhanLoiText(),   // [PH1112C-NGTRACE-KN] trước: Join(cs.NhanLoi, …) — chiếc bên nhận không nhận ghi như "Kho 3"
                                                          cs.NhanVe.Values.Any(v => v != 0) ? "sửa chưa đạt trả về: " + Join(cs.NhanVe) : "" }.Where(x => x != "")),   // [N18-TRAVE] chiếc lỗi cũ quay về — không cộng vào Nhận lỗi
                     Sua = Join(cs.NhanSua),
                     DaXuLy = Join(cs.DaXuLy), DaXuLyQty = cs.DaXuLyTotal,

@@ -43,6 +43,12 @@ public static class Host
             await db.Database.OpenConnectionAsync();
             await using var tx = await db.Database.BeginTransactionAsync();   // chỉ đọc: luôn Rollback bên dưới
             var dbName = await db.Database.SqlQueryRaw<string>("SELECT DB_NAME() AS [Value]").SingleAsync();
+            if (args.Contains("--rangbuoc"))   // [PH1112C-RANGBUOC 2026-12-11] chỉ thử ràng buộc CHECK (không quét PO)
+            {
+                var rc = await RangBuocAsync(db, dbName);
+                await tx.RollbackAsync();
+                return rc;
+            }
             Console.WriteLine($"Đang quét DB: {dbName} (chỉ đọc)");
             await CauTrucN21Async(db);   // [QUET-N21-CK]
             var led = new HandoverLedgerService(db);
@@ -61,6 +67,66 @@ public static class Host
             Console.WriteLine("LỖI CHẠY: " + ex);
             return 3;
         }
+    }
+
+    // [PH1112C-RANGBUOC 2026-12-11] Thử định nghĩa THẬT của từng CHECK trên DB với mọi giá trị code ghi (RangBuocCore.DanhSach) — CHỈ ĐỌC (SELECT trên VALUES,
+    //   trong giao dịch luôn Rollback). Mã thoát: 0 = DB cho hết · 1 = có phép bị CHẶN / thiếu ràng buộc (gói mới thêm giá trị mà chưa có SQL) · 3 = lỗi chạy.
+    //   In thêm (chỉ để biết) CHECK trên các bảng này mà bộ thử không đụng (ràng buộc số lượng / giờ — không phải giá trị code).
+    //   Nguồn: CLAUDE ([RASOAT-DB] 11/12, SQL 24 phần C); HÙNG 11/12 19:08 OK gói PH1112c.
+    static async Task<int> RangBuocAsync(AppDbContext db, string dbName)
+    {
+        var cn = db.Database.GetDbConnection();
+        var tx = db.Database.CurrentTransaction?.GetDbTransaction();
+        var defs = new Dictionary<string, (string Bang, string Def, bool Tat)>(StringComparer.OrdinalIgnoreCase);   // [rà độc lập L3] + CHECK đang tắt
+        await using (var cmd = cn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT name, OBJECT_NAME(parent_object_id), definition, is_disabled FROM sys.check_constraints";
+            await using var rd = await cmd.ExecuteReaderAsync();
+            while (await rd.ReadAsync()) defs[rd.GetString(0)] = (rd.GetString(1), rd.GetString(2), rd.GetBoolean(3));
+        }
+        var list = RangBuocCore.DanhSach();
+        var lines = new List<string>();
+        int cho = 0, chan = 0, thieu = 0, loi = 0, tat = 0;
+        foreach (var t in list)
+        {
+            if (!defs.TryGetValue(t.RangBuoc, out var d)) { thieu++; lines.Add($"  KHONG CO RANG BUOC  {t.RangBuoc} ({string.Join(", ", t.Cot)}) = {t.GiaTriText} · nguồn code: {t.Nguon}"); continue; }
+            if (d.Tat) { tat++; lines.Add($"  CHECK DANG TAT (không thử, DB không chặn)  {t.RangBuoc} = {t.GiaTriText}"); continue; }   // [rà độc lập L3]
+            try   // [rà độc lập L1] lỗi SQL của 1 phép (định nghĩa lạ…) = LOI → tính SAI, không lẫn với "không nối được DB" (mã 3)
+            {
+            await using var cmd = cn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = RangBuocCore.Sql(d.Def, t);
+            for (int i = 0; i < t.GiaTri.Length; i++)
+            {
+                var p = cmd.CreateParameter();
+                p.ParameterName = "@p" + i;
+                if (t.GiaTri[i] is int iv) { p.DbType = System.Data.DbType.Int32; p.Value = iv; }
+                else { p.DbType = System.Data.DbType.String; p.Size = 50; p.Value = (object?)t.GiaTri[i] ?? DBNull.Value; }
+                cmd.Parameters.Add(p);
+            }
+            var n = Convert.ToInt32(await cmd.ExecuteScalarAsync());
+            if (n == 0) cho++;
+            else { chan++; lines.Add($"  CHAN  {t.RangBuoc} ({string.Join(", ", t.Cot)}) = {t.GiaTriText} · nguồn code: {t.Nguon} · định nghĩa DB: {d.Def}"); }
+            }
+            catch (Exception ex) { loi++; lines.Add($"  LOI THU  {t.RangBuoc} = {t.GiaTriText} · {ex.Message} · định nghĩa DB: {d.Def}"); }
+        }
+        var dung = list.Select(x => x.RangBuoc).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var bangs = list.Where(x => defs.ContainsKey(x.RangBuoc)).Select(x => defs[x.RangBuoc].Bang).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var khac = defs.Where(x => bangs.Contains(x.Value.Bang) && !dung.Contains(x.Key)).OrderBy(x => x.Key).ToList();
+        var file = $"ketqua_rangbuoc_{dbName}_{DateTime.Now:MMddHHmmss}.txt";
+        await using (var fw = new StreamWriter(file, false, new UTF8Encoding(true)))
+        {
+            foreach (var w in new TextWriter[] { fw, Console.Out })
+            {
+                await w.WriteLineAsync($"[PH1112C-RANGBUOC] Thử ràng buộc CHECK trên DB {dbName} (chỉ đọc) với mọi giá trị code ghi: {list.Count} phép · CHO {cho} · CHAN {chan} · KHÔNG CÓ RÀNG BUỘC {thieu} · LỖI THỬ {loi} · CHECK ĐANG TẮT {tat}");
+                foreach (var l in lines) await w.WriteLineAsync(l);
+                if (khac.Count > 0) await w.WriteLineAsync($"  (chỉ để biết) CHECK khác trên các bảng này, không phải giá trị code: {string.Join(", ", khac.Select(x => x.Key))}");
+                await w.WriteLineAsync(chan == 0 && thieu == 0 && loi == 0 ? "KẾT QUẢ RÀNG BUỘC: ĐẠT" : "KẾT QUẢ RÀNG BUỘC: SAI — DB chặn giá trị code ghi (gói mới thêm giá trị mà chưa có SQL?) → gửi file cho Claude");
+            }
+        }
+        Console.WriteLine("Đã ghi: " + Path.GetFullPath(file));
+        return chan == 0 && thieu == 0 && loi == 0 ? 0 : 1;
     }
 
     // [QUET-N21-CK 2026-11-25] Gói G-D (luật N21): in ràng buộc CHECK của HandoverNgReports / NgCases (để biết giá trị nguồn mới có cần SQL không)
