@@ -794,6 +794,9 @@
     bool SuaFailInput => IsFresh || Pos?.HeldCell == HandoverCell.Sua;
     decimal SuaFailSent => SuaFailInput ? _fail : 0;
     (string Dest, string Cell)? Give => IsSua && IsHeld ? HandoverForm.SuaGive(Row, _group, Case) : null;
+    /// <summary>[PH1112D-TU-SUA-MOI 2026-12-12] Bộ phận sản xuất (bên giao) tự sửa chiếc bên nhận không nhận lúc nhận: đạt = hàng tốt của mình, giao lại ô Hàng mới
+    ///   (mockup PH1112_TuSua cách B, khách chọn 11/12 20:00) — cùng hàm máy chủ (HandoverForm.TuSuaMoi).</summary>
+    bool TuMoi => IsSua && IsHeld && Case != null && _group != "KHO" && HandoverForm.TuSuaMoi(Row, Case, _group);
     string? GiveDefault => Give?.Dest;
     // [N23-SUA-GIAO rà độc lập T1/T2] Workflow OFF chọn làm lại NC (khác dấu mặc định) → phần đạt không vào giữ ô → không giao kèm; mặc định không có trong danh sách được
     //   giao (luật máy chủ) → coi như "Chưa giao".
@@ -804,16 +807,18 @@
     List<string> GiveOptions => GiveDefault == null || Case == null ? new()
         : HandoverLedgerService.GroupCodes.Where(x => x != _group && (Give?.Cell == HandoverCell.Xl ? !Row.ApplyWorkflow || HandoverForm.XlToOk(_group, x, Case.DetectGroup, Row)
               // [N23-KHO-SUA rà độc lập T2] Kho giao Hàng mới: cùng luật máy chủ — NC đầu là Taro (ON) không giao Gia công / HTSP Hàng mới, HTSP chỉ làm hộ (ON) không nhận Hàng mới
+              : TuMoi ? !(Row.ApplyWorkflow && HandoverForm.IsBackward(_group, x)) && !(Row.ApplyWorkflow && x == "HTSP" && HandoverLedgerService.HtspOnlyLamHo(Row))   // [PH1112D-TU-SUA-MOI] cùng luật máy chủ phiếu Hàng mới (GN-NGUOC-CHAN, HTSP chỉ làm hộ)
               : !(Row.ApplyWorkflow && HandoverLedgerService.KhoTaroRun(Row) != null && x is "GC" or "HTSP") && !(Row.ApplyWorkflow && x == "HTSP" && HandoverLedgerService.HtspOnlyLamHo(Row)))).ToList();
 
     string SuaFailHint => FailTo != null ? $"Chưa đạt → phần mềm tự trả {HandoverLedgerService.GroupLabel(FailTo)} ({FailToRole}), vào ô Hàng lỗi, cùng vụ."
         : SuaFailInput ? "Chưa đạt → ở lại ô Hàng lỗi, cùng vụ." : "Chưa đạt vẫn ở ô Hàng lỗi.";
     string GiveVal(string g) => g == GiveDefault ? "" : g;
-    string NoGiveLabel => Give?.Cell == HandoverCell.Moi ? "Chưa giao — để ở phôi còn" : "Chưa giao — giữ ở Tồn hàng lỗi đã xử lý";   // [N23-KHO-SUA rà độc lập L2]
+    string NoGiveLabel => TuMoi ? "Chưa giao — để ở Đã làm chưa giao"   // [PH1112D-TU-SUA-MOI]
+        : Give?.Cell == HandoverCell.Moi ? "Chưa giao — để ở phôi còn" : "Chưa giao — giữ ở Tồn hàng lỗi đã xử lý";   // [N23-KHO-SUA rà độc lập L2]
     /// <summary>[N23-SUA-CHUADAT rà độc lập L1] nơi tự trả chiếc chưa đạt là nơi làm lỗi hay nơi gửi.</summary>
     string FailToRole => Case != null && FailTo == HandoverForm.CaseCauseGroup(Case, _group) ? "nơi làm lỗi" : "nơi gửi";
     string GiveCellText => SuaToEff == null || Give == null ? "—" : HandoverCell.Label(Give.Value.Cell);
-    string GiveLabel(string g) => HandoverLedgerService.GroupLabel(g) + (g == GiveDefault ? " (nơi báo lỗi)" : "");
+    string GiveLabel(string g) => HandoverLedgerService.GroupLabel(g) + (g == GiveDefault && !TuMoi ? " (nơi báo lỗi)" : "");   // [PH1112D-TU-SUA-MOI] mockup cách B: "HTSP ▾" (giao lại hàng tốt, không phải trả nơi báo lỗi)
     static string BtnStyle(HandoverForm.FormBtn a) => a.On ? "" : "border-style:dashed";
     string BtnClass(HandoverForm.FormBtn a) => "gn-cellbtn w-100" + (_action == a.Code ? " on" : "") + (_action == a.Code && a.Code is HandoverForm.AHuy or HandoverForm.AKhach ? " border-danger" : "");
 
@@ -899,9 +904,13 @@
     /// <summary>[N23-SUA-GIAO] Chữ dưới ô "Sửa đạt → giao đến" (mockup TH4: "Gia công đã từng nhận 2 chiếc này → vào Hàng lỗi đã xử lý, làm tiếp từ NC 1. Giao từ ô Hàng lỗi…").</summary>
     string SuaGiveNote()
     {
+        if (SuaToEff == null && TuMoi) return $"Hàng sửa đạt vào \"Đã làm chưa giao\" của {HandoverLedgerService.GroupLabel(_group)} — giao sau như Hàng tốt.";   // [PH1112D-TU-SUA-MOI]
         if (SuaToEff == null) return Give?.Cell == HandoverCell.Moi ? "Hàng sửa đạt thành phôi còn — giao sau như Hàng tốt."
             : "Hàng sửa đạt giữ ở Tồn hàng lỗi đã xử lý của " + HandoverLedgerService.GroupLabel(_group) + " — giao sau ở dòng \"Đang giữ ở ô Hàng lỗi đã xử lý\".";
         var d = SuaToEff;
+        if (TuMoi)   // [PH1112D-TU-SUA-MOI] mockup PH1112_TuSua cách B · [rà độc lập L-4] đổi đích khác bên nhận: không ghi "chưa từng nhận"
+            return (d == GiveDefault ? $"{HandoverLedgerService.GroupLabel(d)} chưa từng nhận chiếc này (lỗi lúc nhận) — " : $"{HandoverLedgerService.GroupLabel(d)} nhận vào ô Hàng mới — ")
+                 + $"sửa đạt là hàng tốt của {HandoverLedgerService.GroupLabel(_group)}, giao như Hàng mới (bảng không hiện chiếc lỗi; mã vụ + Lịch sử phiếu vẫn ghi đủ).";
         if (Give?.Cell == HandoverCell.Moi)   // [N23-KHO-SUA] mockup TH3 bước 3
             return $"{HandoverLedgerService.GroupLabel(d)} chưa từng nhận chiếc này (lỗi lúc nhận) → vào ô Hàng mới. Chọn được bộ phận khác (vd HTSP để Bavia + Rửa).";
         var tail = d == GiveDefault ? $"Mặc định là {HandoverLedgerService.GroupLabel(d)} (nơi báo lỗi)." : $"Đổi sang {HandoverLedgerService.GroupLabel(d)} (làm lại công đoạn trước khi về nơi báo lỗi {HandoverLedgerService.GroupLabel(GiveDefault!)}).";
@@ -995,7 +1004,9 @@
     string SuaWill(string G)
     {
         var s = _pass > 0 ? $"Sẽ ghi: sửa đạt {_pass:0.##} — đạt vào thẳng ô đạt (không cần KCS xác nhận)" : "Sẽ ghi:";
-        if (SuaToEff is string d) s = $"Sẽ ghi: sửa đạt {_pass:0.##} + phiếu {G} → {HandoverLedgerService.GroupLabel(d)} ô {GiveCellText} {_pass:0.##}" + (Give?.Cell == HandoverCell.Xl ? ", cùng vụ" : "");
+        if (SuaToEff is string d) s = TuMoi   // [PH1112D-TU-SUA-MOI] chữ đúng mockup PH1112_TuSua cách B
+            ? $"Sẽ ghi: sửa đạt {_pass:0.##} + phiếu {G} → {HandoverLedgerService.GroupLabel(d)}, ô Hàng mới {_pass:0.##}" + (d == GiveDefault ? $" ({HandoverLedgerService.GroupLabel(d)} chưa từng nhận {_pass:0.##} chiếc này)" : "")
+            : $"Sẽ ghi: sửa đạt {_pass:0.##} + phiếu {G} → {HandoverLedgerService.GroupLabel(d)} ô {GiveCellText} {_pass:0.##}" + (Give?.Cell == HandoverCell.Xl ? ", cùng vụ" : "");
         if (FailTo != null && _fail > 0) s += (_pass > 0 ? " · " : " ") + $"chưa đạt {_fail:0.##}: phiếu {G} → {HandoverLedgerService.GroupLabel(FailTo)} ô Hàng lỗi ({FailToRole}), cùng vụ — {HandoverLedgerService.GroupLabel(FailTo)} bấm Nhận, đếm ở cột Hàng sửa trả về chưa đạt";   // [N18-TRAVE] mockup TH6 bước 2
         else if (SuaFailInput && _fail > 0) s += (_pass > 0 ? " · " : " ") + $"chưa đạt {_fail:0.##} ở lại ô Hàng lỗi";
         return s + ".";

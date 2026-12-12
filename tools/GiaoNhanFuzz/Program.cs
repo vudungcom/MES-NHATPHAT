@@ -69,6 +69,7 @@ PartStepGuard.KiemMaWts = true;   // [WTS-1NGUON] lượt ngẫu nhiên: luật 
 double ngwCu = double.TryParse(Environment.GetEnvironmentVariable("NGWCU"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ngwCuV) ? ngwCuV : 0.3;
 // [TH23-KN 2026-12-11] lượt ngẫu nhiên: phần lần nhận dựng kiểu cũ (tự lập phiếu trả — như dữ liệu trước 11/12), mặc định 0.3; rút bằng Random RIÊNG → dãy thao tác seed cũ không đổi
 double knCu = double.TryParse(Environment.GetEnvironmentVariable("KNCU"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var knCuV) ? knCuV : 0.3;
+double knSx = double.TryParse(Environment.GetEnvironmentVariable("KNSX"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var knSxV) ? knSxV : -1;   // [PH1112D-TU-SUA-MOI] lượt ngẫu nhiên dồn ca bộ phận sản xuất tự sửa (không đặt = y như cũ)
 var poCount = args.Length > 0 ? int.Parse(args[0]) : 200;
 var opsPerPo = args.Length > 1 ? int.Parse(args[1]) : 120;
 var seed0 = args.Length > 2 ? int.Parse(args[2]) : 1;
@@ -466,7 +467,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                     { pickCell = HandoverCell.ReceiveCells[rnd.Next(4)]; if (pickCell == cell) pickCell = null; else cell = pickCell; }
                     decimal ng = 0;
                     if (cell == HandoverCell.Loi) ng = q;
-                    else if (cell != HandoverCell.Sua && rnd.NextDouble() < (smart ? 0.4 : 0.25)) ng = rnd.Next(1, (int)q + 1);
+                    else if (cell != HandoverCell.Sua && rnd.NextDouble() < (knSx >= 0 && t.FromGroupCode is "GC" or "HTSP" or "KCS" or "PKG" ? knSx : smart ? 0.4 : 0.25)) ng = rnd.Next(1, (int)q + 1);   // [PH1112D-TU-SUA-MOI] KNSX=xác suất NG lúc nhận khi bên giao là bộ phận sản xuất (mặc định như cũ)
                     var okq = q - ng;
                     // [VULOI] Lần nhận sinh vụ mới (phiếu không mang vụ + vào ô Hàng lỗi / Hàng sửa, hoặc NG lúc nhận) thì phải chọn loại lỗi.
                     var tfc = row.TxFromCell.TryGetValue(t.HandoverTxId, out var tf) ? tf : null;
@@ -1081,9 +1082,9 @@ for (int po = startPo; po < startPo + poCount; po++)
                         checks++;
                         var tSo = HandoverForm.RepairTarget(row, cid, g);
                         if (tSo != tgt0) fails.Add($"[SUA-XL-GIU đích sửa đạt ≠ đáp án] PO{po} op{op} vụ {cid} nhóm {g}: sổ {tSo} ≠ đáp án {tgt0}");
-                        if (tgt0 is "@XONG" or "@OK") Inc("g15.dich." + tgt0);
+                        if (tgt0 is "@XONG" or "@OK" or "@TOT") Inc("g15.dich." + tgt0);   // [PH1112D-TU-SUA-MOI] + @TOT
                     }
-                    if (g != "GC" && pass > 0 && tgt0 == "@XONG") toNc = "@XONG";   // nhóm khác: máy chủ tự gắn dấu (không chọn NC)
+                    if (g != "GC" && pass > 0 && tgt0 is "@XONG" or "@TOT") toNc = tgt0;   // nhóm khác: máy chủ tự gắn dấu (không chọn NC) · [PH1112D-TU-SUA-MOI] + @TOT
                     if (g == "GC" && pass > 0)
                     {
                         // [GN-FORM1][K2] NC làm tiếp: mặc định = NC của vụ (đáp án độc lập FormHelp), 25% làm lại NC trước + lý do, 10% thử NC sau (phải bị chặn).
@@ -1095,7 +1096,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                         var earlier = ncs0.Where((c, i) => i < di0).Select(c => (string?)c).ToList();
                         if (vao0 && di0 >= 0 && def0 != null) earlier.Add(null);
                         var later = ncs0.Where((c, i) => i > di0).ToList();
-                        toNc = tgt0 is "@XONG" or "@OK" ? tgt0 : def0;   // [SUA-XL-GIU][SUA-OK-NC] dấu thay NC mặc định
+                        toNc = tgt0 is "@XONG" or "@OK" or "@TOT" ? tgt0 : def0;   // [SUA-XL-GIU][SUA-OK-NC] dấu thay NC mặc định · [PH1112D-TU-SUA-MOI] + @TOT
                         if (earlier.Any() && rnd.NextDouble() < 0.25)
                         {   // [SUA-KHONG-LUI 2026-11-10] Workflow ON: làm lại NC trước bị chặn (vụ có mã); OFF / hàng cũ chưa mã: như cũ (lùi + lý do)
                             var e0 = earlier[rnd.Next(earlier.Count)];
@@ -1225,8 +1226,8 @@ for (int po = startPo; po < startPo + poCount; po++)
                         if (req.Pass <= 0) return;
                         var lhK = caseKey is long ck && row.Cases.TryGetValue(ck, out var ckC) && (ckC.IsLamHo || !string.IsNullOrEmpty(ckC.HelpFromNc));
                         var tgtF = caseKey != null ? FormHelp.ExpectRepairTarget(db, 1, caseKey.Value, g, lhK) : FormHelp.ExpectFreshTarget(db, 1, g, posFresh ?? "");
-                        bool mark = tgtF is "@XONG" or "@OK";
-                        if (g != "GC") { chkNc = true; expNc = tgtF == "@XONG" ? "@XONG" : null; return; }
+                        bool mark = tgtF is "@XONG" or "@OK" or "@TOT";   // [PH1112D-TU-SUA-MOI] + @TOT
+                        if (g != "GC") { chkNc = true; expNc = tgtF is "@XONG" or "@TOT" ? tgtF : null; return; }
                         if (fncs.Count == 0) return;
                         bool onK = row.ApplyWorkflow && caseKey != 0;   // vụ có mã (vụ mới cũng có mã); hàng cũ chưa mã: như cũ
                         var def0 = caseKey != null ? FormHelp.ExpectNextNc(db, 1, caseKey.Value, g) : defFresh;
@@ -1567,7 +1568,8 @@ for (int po = startPo; po < startPo + poCount; po++)
                     var tgt = FormHelp.ExpectRepairTarget(db, 1, cs.Id, g, lhK);
                     bool giu = tgt == "@XONG" && vc.DetectGroupCode != g && (PI(vc.DetectGroupCode) > 0 && (PI(g) > 0 || g == "KHO")
                                 || vc.DetectGroupCode == "KHO" && PI(g) > 0);   // [TH23-KHO-NHO 2026-12-11] + Kho tự phát hiện, bộ phận sản xuất sửa giúp: giữ ô XL rồi trả Kho. Nguồn: KHÁCH PH1112_TH2; HÙNG 11/12 14:30.
-                    bool khoMoi = !giu && g == "KHO";
+                    bool tuMoi = tgt == "@TOT";   // [PH1112D-TU-SUA-MOI] bộ phận sản xuất là bên giao tự sửa chiếc bên nhận không nhận → phiếu Hàng mới (như Kho)
+                    bool khoMoi = !giu && (g == "KHO" || tuMoi);
                     bool over = rnd.NextDouble() < 0.06;
                     int n = over ? (int)held + 1 : rnd.Next(1, (int)held + 1);
                     int fail = cell == HandoverCell.Sua ? rnd.Next(0, n + 1) : 0, pass = n - fail;
@@ -1584,13 +1586,14 @@ for (int po = startPo; po < startPo + poCount; po++)
                     else if (row.ApplyWorkflow && g != "GC" && LamHoVuDoc(db, cs) && pass > 0) expErr = "";   // [TARO-LAMHO-NC] vụ làm hộ: chỉ Gia công sửa
                     else if (suaTo != null && !giu && !khoMoi) expErr = "không vào Tồn hàng lỗi đã xử lý";
                     else if (suaTo != null && giu && row.ApplyWorkflow && !FormHelp.XlDung(db, cs.Id, g, suaTo, HandoverLedgerService.HtspOnlyLamHo(row))) expErr = "";   // [XL-VUOT-CHAN]
-                    else if (suaTo != null && khoMoi && row.ApplyWorkflow && (FormHelp.KhoTaroPo(db, 1) && suaTo is "GC" or "HTSP" || FormHelp.Nguoc("KHO", suaTo))) expErr = "";
+                    else if (suaTo != null && khoMoi && !tuMoi && row.ApplyWorkflow && (FormHelp.KhoTaroPo(db, 1) && suaTo is "GC" or "HTSP" || FormHelp.Nguoc("KHO", suaTo))) expErr = "";
+                    else if (suaTo != null && tuMoi && row.ApplyWorkflow && FormHelp.Nguoc(g, suaTo)) expErr = "ngược";   // [PH1112D-TU-SUA-MOI] phiếu Hàng mới ngược (GN-NGUOC-CHAN)
                     else if (suaTo != null && khoMoi && row.ApplyWorkflow && suaTo == "HTSP" && HandoverLedgerService.HtspOnlyLamHo(row)) expErr = "";
-                    else if (suaTo != null && khoMoi && row.ApplyWorkflow && FormHelp.BuVuDb(db, 1).Sum(x => Math.Max(0, x.Value.Moi - x.Value.Giao)) is decimal bvh && bvh > 0
+                    else if (suaTo != null && khoMoi && !tuMoi && row.ApplyWorkflow && FormHelp.BuVuDb(db, 1).Sum(x => Math.Max(0, x.Value.Moi - x.Value.Giao)) is decimal bvh && bvh > 0
                              && row.G("KHO").ConGiao + pass - bvh < pass) { expErr = "Chưa giao"; Inc("n19.form23.giuCho"); }   // [N19-BU-VU] Kho sửa → phôi còn → Hàng mới: giữ chỗ phôi bù theo vụ (đáp án đọc bảng)
                     var req = new FormGiaoRequest { KhPlanDetailId = 1, Group = g, UserId = Uid(g), Kind = HandoverForm.Loi, Pos = cell == HandoverCell.Loi ? "TONLOI" : "TONSUA",
                                                     CaseId = cs.Id, Action = HandoverForm.ASua, Pass = pass, Fail = fail, SuaTo = suaTo, SuaFailTra = failTra };
-                    desc = $"form23 {g} {cell} vu={cs.Id} p={pass}/{fail} to={suaTo} failTra={failTra}→{failTo} giu={giu} khoMoi={khoMoi} tgt={tgt} held={held} over={over} exp={expErr}";
+                    desc = $"form23 {g} {cell} vu={cs.Id} p={pass}/{fail} to={suaTo} failTra={failTra}→{failTo} giu={giu} khoMoi={khoMoi} tuMoi={tuMoi} tgt={tgt} held={held} over={over} exp={expErr}";
                     var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
                     int tx0 = db.HandoverTransactions.List.Count, kq0 = db.HandoverRepairResults.List.Count;
                     var res = await svc.SaveFormAsync(req);
@@ -1605,7 +1608,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                         if (!over && expErr is string ee && ee != "" && !res.Error.Contains(ee)) fails.Add($"[N23 form chặn sai lời] PO{po} op{op} {desc}: cần \"{ee}\" · {res.Error}");
                         break;
                     }
-                    Inc("n23.form23." + (suaTo == null ? "khonggiao" : giu ? "giu" : "khomoi") + (failTo != null ? ".tra" : ""));
+                    Inc("n23.form23." + (suaTo == null ? "khonggiao" : giu ? "giu" : tuMoi ? "tumoi" : "khomoi") + (failTo != null ? ".tra" : ""));   // [PH1112D-TU-SUA-MOI]
                     if (over || expErr != null) { fails.Add($"[N23 form lọt] PO{po} op{op} {desc}"); break; }
                     var newTx = db.HandoverTransactions.List.Skip(tx0).ToList();
                     int dKq = db.HandoverRepairResults.List.Count - kq0;
@@ -1620,7 +1623,8 @@ for (int po = startPo; po < startPo + poCount; po++)
                             fails.Add($"[N23 Kết quả sửa sai] PO{po} op{op} {desc}: {kr.QtyPass}/{kr.QtyFail} vụ {kr.NgCaseId} ô {kr.SourceCell}");
                     }
                     if (suaTo != null && !newTx.Any(t => t.FromGroupCode == g && t.ToGroupCode == suaTo && t.QtyIssued == pass
-                                                         && t.FromCell == (giu ? HandoverCell.Xl : HandoverCell.Moi) && t.ToCell == (giu ? HandoverCell.Xl : HandoverCell.Moi) && (!giu || t.NgCaseId == cs.Id)))
+                                                         && t.FromCell == (giu ? HandoverCell.Xl : HandoverCell.Moi) && t.ToCell == (giu ? HandoverCell.Xl : HandoverCell.Moi) && (!giu || t.NgCaseId == cs.Id)
+                                                         && (!tuMoi || t.NgCaseId == null && t.Purpose == HandoverPurpose.New)))   // [PH1112D-TU-SUA-MOI rà độc lập L-6] phiếu Hàng mới không mang vụ
                         fails.Add($"[N23 phiếu giao kèm sai] PO{po} op{op} {desc}: {string.Join(";", newTx.Select(t => $"{t.FromGroupCode}→{t.ToGroupCode} {t.FromCell}→{t.ToCell} {t.QtyIssued} vụ {t.NgCaseId}"))}");
                     if (failTo != null && !newTx.Any(t => t.FromGroupCode == g && t.ToGroupCode == failTo && t.QtyIssued == fail && t.FromCell == HandoverCell.Loi && t.ToCell == HandoverCell.LoiVe && t.NgCaseId == cs.Id))   // [N18-TRAVE] đáp án đổi (G-E): ô chỉ định LOIV (trước LOI)
                         fails.Add($"[N23 phiếu trả chưa đạt sai] PO{po} op{op} {desc}: {string.Join(";", newTx.Select(t => $"{t.FromGroupCode}→{t.ToGroupCode} {t.FromCell}→{t.ToCell} {t.QtyIssued} vụ {t.NgCaseId}"))}");
@@ -1633,6 +1637,9 @@ for (int po = startPo; po < startPo + poCount; po++)
                     var expH = cell == HandoverCell.Loi ? held - pass : held - pass - fail;
                     var expLoiG = row.Cases[cs.Id].HeldAt(g, HandoverCell.Loi) + (cell == HandoverCell.Sua && failTo == null ? fail : 0) - (cell == HandoverCell.Loi ? pass : 0);
                     if (h1 != expH || a23.Cases[cs.Id].HeldAt(g, HandoverCell.Loi) != expLoiG) fails.Add($"[N23 vụ còn giữ sai] PO{po} op{op} {desc}: ô {h1}/{expH} · Hàng lỗi {a23.Cases[cs.Id].HeldAt(g, HandoverCell.Loi)}/{expLoiG}");
+                    if (tuMoi && pass > 0 && a23.G(g).ConGiao != row.G(g).ConGiao + (suaTo == null ? pass : 0))   // [PH1112D-TU-SUA-MOI rà độc lập L-6] đạt vào Đã làm chưa giao bên giao
+                        fails.Add($"[PH1112D Đã làm chưa giao bên giao sai] PO{po} op{op} {desc}: {row.G(g).ConGiao}→{a23.G(g).ConGiao}");
+                    if (tuMoi && pass > 0) Inc("ph1112d.form23.tumoi");
                     if (suaTo != null && giu && a23.Cases[cs.Id].HeldAt(g, HandoverCell.Xl) != row.Cases[cs.Id].HeldAt(g, HandoverCell.Xl))
                         fails.Add($"[N23 giao kèm mà còn giữ Tồn hàng lỗi đã xử lý] PO{po} op{op} {desc}");
                     break;

@@ -231,6 +231,15 @@ public static class FormHelp
         if (c == null) return legacy;
         static int I(string? x) => x switch { "GC" => 1, "HTSP" => 2, "KCS" => 3, "PKG" => 4, _ => -1 };
         int gi = I(g), di = I(c.DetectGroupCode);
+        // [PH1112D-TU-SUA-MOI 2026-12-12] ĐÁP ÁN MỚI theo khách (mockup PH1112_TuSua cách B, 11/12 20:00): bộ phận sản xuất là BÊN GIAO tự sửa chiếc bên nhận
+        //   không nhận lúc nhận (vụ sinh lúc nhận; có lần nhận kiểu mới — NG, không phiếu trả tự lập, giờ ≥ KnFrom, ô nhận không phải Hàng lỗi / Hàng sửa — của phiếu do
+        //   nhóm g giao) → "@TOT" (hàng tốt của bên giao, giao lại Hàng mới). Gia công cần có NC thường. Đọc thẳng bảng, không gọi HandoverForm.
+        if (gi > 0 && c.OriginKind == NgOrigin.Nhan && (g != "GC" || Chain(db, id).Ncs.Count > 0)
+            && db.HandoverTransactions.List.Any(t => t.KhPlanDetailId == id && !t.IsVoided && t.FromGroupCode == g && t.NgCaseId == null   // [rà độc lập T-1] phiếu sinh vụ (không mang vụ)
+                   && t.Receives.Any(r => !r.IsVoided && r.NgCaseId == caseId && r.QtyNg > 0 && r.ReceivedAt >= HandoverLedgerService.KnFrom
+                                          && (r.ToCell ?? t.ToCell) is not (HandoverCell.Loi or HandoverCell.Sua)
+                                          && !db.HandoverTransactions.List.Any(b => !b.IsVoided && b.SourceReceiveId == r.ReceiveId))))
+            return "@TOT";
         // [N23-KHO-SUA 2026-11-25] đáp án đổi theo luật N23 (mockup TH4 / TH3): Kho sửa vụ do bộ phận sản xuất phát hiện → "@XONG" (giữ ô Tồn hàng lỗi đã xử lý),
         //   trừ vụ sinh lúc bên nhận đếm NG khi nhận (chưa từng nhận — TH3) → như cũ (không dấu, đạt thành phôi còn). Trước: Kho luôn không dấu.
         //   [N23-KHO-SUA rà độc lập C1] trừ phôi lỗi Taro (PO NC đầu Taro — đọc snapshot KhoTaroPo; HTSP phát hiện, nơi gây lỗi Khách hàng) → như cũ
@@ -279,11 +288,12 @@ public static class FormHelp
         string? D(long? cid) => cid == null ? null : db.NgCases.List.FirstOrDefault(x => x.NgCaseId == cid)?.DetectGroupCode;
         bool FromDa(long? cid) => cid != null && db.HandoverNgReports.List.Any(b => b.NgCaseId == cid && !b.IsVoided && b.SourceCell == HandoverNgSource.Da);
         decimal giu = 0, da = 0;
-        foreach (var rp in db.HandoverRepairResults.List.Where(r => r.KhPlanDetailId == id && !r.IsVoided && r.GroupCode == group && r.ToNC == "@XONG"))
+        foreach (var rp in db.HandoverRepairResults.List.Where(r => r.KhPlanDetailId == id && !r.IsVoided && r.GroupCode == group && r.ToNC is "@XONG" or "@TOT"))   // [PH1112D-TU-SUA-MOI] + @TOT
         {
             var ok = db.HandoverRepairChecks.List.Where(c => c.HandoverRepairResultId == rp.HandoverRepairResultId && !c.IsVoided).Sum(c => c.QtyOk);
             var d = D(rp.NgCaseId);
             if (d == group) da += ok;
+            else if (rp.ToNC == "@TOT" && I(group) > 0) da += ok;   // [PH1112D-TU-SUA-MOI] (vòng dưới) bên giao tự sửa chiếc không nhận: Đã làm
             else if ((I(group) > 0 || group == "KHO") && I(d) > 0) giu += ok;
             else if (I(group) > 0 && d == "KHO") giu += ok;   // [TH23-KHO-NHO 2026-12-11] Kho tự phát hiện, bộ phận sản xuất sửa giúp: giữ ô XL rồi trả Kho   // [N23-KHO-SUA] + Kho sửa vụ bộ phận sản xuất phát hiện (dấu @XONG)   // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa đứng trước HOẶC sau nơi phát hiện đều giữ ô XL (trước: chỉ đứng trước)
         }

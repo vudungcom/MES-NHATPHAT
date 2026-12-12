@@ -507,9 +507,22 @@ namespace MES.Web.Services
         {
             if (caseId <= 0 || !row.Cases.TryGetValue(caseId, out var cs) || cs.IsLamHo || !string.IsNullOrEmpty(cs.HelpFromNc))
                 return group == "GC" ? CaseNextNc(row, caseId, group) : null;
+            if (TuSuaMoi(row, cs, group)) return HandoverLedgerService.RepTot;   // [PH1112D-TU-SUA-MOI] trước khi xét @XONG
             return RepairTarget(row, group, cs.DetectGroup, cs.DetectNc, cs.Origin, cs.Cause, cs.FromDa)
                    ?? (group == "GC" ? CaseNextNc(row, caseId, group) : null);
         }
+
+        /// <summary>[PH1112D-TU-SUA-MOI 2026-12-12] Bên giao là bộ phận sản xuất tự sửa chiếc bên nhận KHÔNG nhận lúc nhận: vụ sinh lúc nhận (NgOrigin.Nhan — phiếu không mang vụ:
+        ///   Hàng mới / thành phẩm…), có chặng "KN" (lần nhận kiểu mới, không phiếu trả tự lập) mà bên giao là <paramref name="group"/>. Gia công cần có NC thường (đích = xong NC cuối).
+        ///   Đạt → hàng tốt của bên giao ("@TOT": Đã làm chưa giao), giao lại bằng phiếu Hàng mới — như Kho (TH3). Kho giữ luật Kho (RepairTarget Kho: vụ lúc nhận → phôi còn).
+        ///   Vụ lúc nhận kiểu cũ (có phiếu trả tự lập — chiếc đã về bên giao bằng phiếu) / vụ báo lỗi / vụ làm hộ: như cũ.
+        ///   Nguồn: KHÁCH 11/12 20:00 (mockup PH1112_TuSua cách B "giống Kho cho đồng bộ"); HÙNG 12/12 07:57.</summary>
+        ///   [PH1112D-TU-SUA-MOI rà độc lập T-1] chỉ chặng "không nhận" của PHIẾU SINH VỤ (chặng "PS" cùng phiếu, bên giao = group) — trước: chặng KN bất kỳ của group
+        ///   → nhóm sửa giúp mà phiếu hàng đã sửa (ô Hàng lỗi đã xử lý, mang vụ) của nó bị bên nhận không nhận cũng thành @TOT (Đã làm cho chiếc chưa qua NC).
+        public static bool TuSuaMoi(LedgerRow row, LedgerCase cs, string group)
+            => HandoverLedgerService.ProdIdx(group) > 0 && cs.Origin == NgOrigin.Nhan && !cs.IsLamHo && string.IsNullOrEmpty(cs.HelpFromNc)
+               && cs.Hops.Any(p => p.Kind == "PS" && p.Other == group && cs.Hops.Any(h => h.Kind == "KN" && h.Group == group && h.RefId == p.RefId))
+               && (group != "GC" || NormalNcs(row).Count > 0);
 
         /// <summary>[SUA-XL-GIU] Như trên cho vụ vừa sinh trong cùng lần lưu (báo lỗi trên form): null = theo luật NC cũ (CaseNextNc).</summary>
         public static string? RepairTarget(LedgerRow row, string group, string? detectGroup, string? detectNc, string? origin, string? cause, bool fromDa)
@@ -554,6 +567,8 @@ namespace MES.Web.Services
         public static string RepairTargetText(LedgerRow row, string group, string? target, string? detectGroup)
         {
             if (target == HandoverLedgerService.RepOk) return "Sửa đạt tính là xong NC của chiếc lỗi — không ghi WTS lại, giờ sửa ghi \"Việc không làm ra SP\".";
+            if (target == HandoverLedgerService.RepTot)   // [PH1112D-TU-SUA-MOI] chưa giao: đạt vào Đã làm chưa giao (Gia công: xong NC cuối)
+                return $"Bên nhận chưa từng nhận chiếc này (lỗi lúc nhận): sửa đạt là hàng tốt của {HandoverLedgerService.GroupLabel(group)} — vào \"Đã làm chưa giao\"{(group == "GC" ? " (xong NC cuối)" : "")}, không ghi WTS số lượng; giao sau như Hàng mới.";
             if (target != HandoverLedgerService.RepXong) return "";
             if (detectGroup == group)
                 return $"Sửa đạt tính là {HandoverLedgerService.GroupLabel(group)} đã làm xong — không làm lại công đoạn, không ghi WTS số lượng.";
@@ -784,12 +799,12 @@ namespace MES.Web.Services
             {
                 if (t.SourceReceiveId != null || t.TraVe || t.BuVu) continue;
                 bool xl = t.Purpose == HandoverPurpose.RepairReturn && t.FromCell == HandoverCell.Xl && t.ToCell == HandoverCell.Xl && t.NgCaseId != null;
-                bool khoMoi = t.FromGroupCode == "KHO" && t.Purpose == HandoverPurpose.New && t.FromCell == HandoverCell.Moi && t.NgCaseId == null;
+                bool khoMoi = t.FromGroupCode is "KHO" or "GC" or "HTSP" or "KCS" or "PKG" && t.Purpose == HandoverPurpose.New && t.FromCell == HandoverCell.Moi && t.NgCaseId == null;   // [PH1112D-TU-SUA-MOI] + bộ phận sản xuất (chỉ ghép Kết quả sửa @TOT — dưới)
                 if (!xl && !khoMoi) continue;
                 var q = t.QtyIssued + t.QtyClosed;
                 var rp = rps.Where(r => r.GroupCode == t.FromGroupCode && r.CreatedBy == t.IssuedBy && r.IsVoided == t.IsVoided
                                         && r.CreatedAt <= t.IssuedAt && (t.IssuedAt - r.CreatedAt).TotalSeconds <= 5   // [PH1112C-LS-GOP rà độc lập L4] 5 s (cùng giao dịch ~ms; N18 dùng 10 s)
-                                        && (xl ? r.NgCaseId == t.NgCaseId : r.SourceCell == HandoverCell.Loi)
+                                        && (xl ? r.NgCaseId == t.NgCaseId : t.FromGroupCode == "KHO" ? r.SourceCell == HandoverCell.Loi : r.ToNC == HandoverLedgerService.RepTot)   // [PH1112D-TU-SUA-MOI] bộ phận SX: Kết quả sửa @TOT (ô Hàng lỗi hoặc Hàng sửa — rà độc lập L-5)
                                         && r.QtyPass - (used.TryGetValue(r.Id, out var u) ? u : 0m) >= q)
                             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).FirstOrDefault();
                 if (rp == null) continue;
@@ -881,6 +896,7 @@ namespace MES.Web.Services
         {
             if (cs == null || cs.Id <= 0 || cs.DetectGroup == null || cs.DetectGroup == group) return null;
             if (HandoverLedgerService.ProdIdx(cs.DetectGroup) <= 0 && cs.DetectGroup != "KHO") return null;   // [TH23-KHO-NHO] + Kho là nơi báo lỗi (Kho tự phát hiện, nhờ sửa)
+            if (TuSuaMoi(row, cs, group)) return (cs.DetectGroup, HandoverCell.Moi);   // [PH1112D-TU-SUA-MOI] bên nhận chưa từng nhận → ô Hàng mới (mockup PH1112_TuSua cách B; cả Đóng gói → Kho thành phẩm)
             if (cs.DetectGroup == "KHO")   // [TH23-KHO-NHO] chỉ khi phần đạt giữ ô Tồn hàng lỗi đã xử lý (RepairTarget @XONG) — giao về Kho ô Hàng lỗi đã xử lý
                 return RepairTarget(row, cs.Id, group) == HandoverLedgerService.RepXong && HandoverLedgerService.ProdIdx(group) > 0 ? ("KHO", HandoverCell.Xl) : null;
             if (RepairTarget(row, cs.Id, group) == HandoverLedgerService.RepXong && (HandoverLedgerService.ProdIdx(group) > 0 || group == "KHO"))

@@ -379,8 +379,9 @@ namespace MES.Web.Services
                         HandoverCell.Xl, HandoverCell.Xl, null, vu, ftx);
                     if (!okG) return (false, errG);
                 }
-                else if (g == "KHO")
+                else if (g == "KHO" || TuSuaMoiGive(before, cs, g, r))
                 {   // [N23-KHO-SUA] Kho: phần đạt thành phôi còn (chiếc bên kia chưa từng nhận — NG lúc nhận) → phiếu Hàng mới (mockup TH3 bước 3); NC nhận theo luật Kho → Gia công
+                    //   [PH1112D-TU-SUA-MOI] + bộ phận sản xuất là bên giao tự sửa đạt chiếc bên nhận không nhận: Đã làm chưa giao → phiếu Hàng mới (mockup PH1112_TuSua cách B)
                     var (okN, errN) = await IssueWithPurposeOnceAsync(r.KhPlanDetailId, g, suaTo, pass, r.UserId, HandoverPurpose.New, null, null, notes, null,
                         HandoverCell.Moi, HandoverCell.Moi, ftx: ftx);
                     // [N19-BU-VU 2026-11-26] Workflow ON còn phôi khách gửi bù chờ giao theo mã vụ (phôi bù lẫn với phôi thường — giữ chỗ): lời chỉ đường cho form sửa
@@ -401,6 +402,14 @@ namespace MES.Web.Services
             }
             return (true, string.Empty);
         }
+
+        /// <summary>[PH1112D-TU-SUA-MOI 2026-12-12] Bộ phận sản xuất là bên giao tự sửa đạt chiếc bên nhận không nhận lúc nhận (dấu @TOT): phần đạt vào Đã làm chưa giao
+        ///   (Gia công: xong NC cuối) → "Sửa đạt → giao đến" = phiếu Hàng mới (như Kho, cùng nhánh ở trên — cùng giao dịch, khoá PO + K5 như phiếu thường).
+        ///   Gia công chọn NC làm tiếp khác dấu (chỉ Workflow OFF) → hàng không vào Đã làm → không giao kèm (SuaToNoGiuMsg).
+        ///   Nguồn: KHÁCH 11/12 20:00 (mockup PH1112_TuSua cách B); HÙNG 12/12 07:57.</summary>
+        static bool TuSuaMoiGive(LedgerRow before, long? cs, string g, FormGiaoRequest r)
+            => cs is long v && before.Cases.TryGetValue(v, out var c) && HandoverForm.TuSuaMoi(before, c, g)
+               && (g != "GC" || string.IsNullOrWhiteSpace(r.NcNext) || r.NcNext.Trim() == HandoverLedgerService.RepTot);   // [rà độc lập L-2] gửi thẳng dấu cũng là @TOT
 
         /// <summary>[GN-FORM1] Kết quả sửa trong form: NC làm tiếp (Gia công) — null = mặc định của vụ, "@NEW" = như hàng mới; máy chủ kiểm luật NC (K2).</summary>
         private async Task<(bool Ok, string Error)> RepairInFormAsync(FormGiaoRequest r, string g, string cell, long? cs, decimal pass, decimal fail, string? notes, FormTx ftx)

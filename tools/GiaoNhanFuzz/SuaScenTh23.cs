@@ -328,34 +328,8 @@ public static partial class SuaScen
         //   (rà độc lập TH23 11/12). Số mong đợi tính tay theo luật [TH23-KN] / mockup (ghi ở từng ca), KHÔNG đọc lại công thức sổ.
         //   Nguồn: CLAUDE (rà độc lập TH23 11/12); HÙNG 11/12 19:08 "ok chạy luôn" gói PH1112c.
         // ═════════════════════════════════════════════════════════════════
-        Console.WriteLine("[K11] (đáp án chờ khách Câu hỏi 1 — cách A hiện tại) Gia công giao HTSP 10, HTSP nhận 8 lỗi 2 (không nhận) → Gia công tự sửa đạt 2 → giao HTSP ô Hàng lỗi đã xử lý");
-        {
-            WtsSvcHelp.Reset();
-            var db = Seed(); var svc = new HandoverService(db);
-            await svc.IssueByCellAsync(1, "KHO", "GC", 10, 1, "MOI", false, "MOI");
-            await svc.ReceiveAsync(LastTx(db), 10, 0, null, Gc);
-            foreach (var nc in new[] { "NC1", "NC2", "NC3" }) await VuHelp.Wts(db, "GC", nc, null, 10, 0, Gc, 0);
-            await svc.IssueByCellAsync(1, "GC", "HTSP", 10, Gc, "MOI", false, "MOI");
-            await svc.ReceiveAsync(LastTx(db), 8, 2, null, 1, ngCategoryId: 2);
-            var vu = db.HandoverReceives.List.Last().NgCaseId!.Value;
-            var a = await Check(db, "K11 HTSP nhận 8 + lỗi 2");
-            Ok(HandoverForm.RepairTarget(a, vu, "GC") == HandoverLedgerService.RepXong && HandoverForm.SuaGive(a, "GC", a.Cases[vu]) is { Dest: "HTSP", Cell: HandoverCell.Xl },
-               "Cách A: Gia công sửa đạt chiếc HTSP không nhận → giữ ô Tồn hàng lỗi đã xử lý (@XONG), \"Đạt → giao đến\" HTSP ô Hàng lỗi đã xử lý");
-            var f = await Form(svc, r => { r.UserId = Gc; r.Group = "GC"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 2; r.SuaTo = "HTSP"; });
-            var t = Tx(db);
-            Ok(f.Ok && t.FromGroupCode == "GC" && t.ToGroupCode == "HTSP" && t.FromCell == HandoverCell.Xl && t.ToCell == HandoverCell.Xl && t.QtyIssued == 2 && t.NgCaseId == vu,
-               "Kết quả sửa Gia công đạt 2 + phiếu Gia công → HTSP ô Hàng lỗi đã xử lý 2, cùng vụ (1 lần lưu)", f.Error + $" | {t.FromCell}→{t.ToCell} {t.QtyIssued}");
-            var k = await svc.ReceiveAsync(t.HandoverTxId, 2, 0, null, 1);
-            var b = await Check(db, "K11 HTSP nhận 2 hàng đã sửa");
-            var G = b.G("GC"); var H = b.G("HTSP");
-            // tính tay (chạy thử 11/12): GC Giao Mới 10 − 2 không nhận = 8 · Giao Lỗi 2 (chiếc mình sửa, tính khi phiếu rời đi — XL-TU-SUA-HIEN) · Nhận Lỗi 2 − 2 = 0;
-            //   HTSP Nhận Mới 10 − 2 = 8 · Nhận XL 2 · Giao Lỗi 2 − 2 = 0 · Chưa làm 8 + 2 = 10 · Tồn 10
-            Ok(k.Ok && G.HienGiaoMoi == 8 && G.HienGiaoLoi == 2 && G.HienGiaoLoiXl == 0 && G.HienNhanLoi == 0 && G.HienNhanLoiXl == 0 && G.Ton == 0 && G.LoiGiu == 0 && G.XlGiu == 0,
-               "Gia công (chạy thử 11/12): Giao · Hàng mới 8 · Giao · Hàng lỗi 2 · Giao · Hàng lỗi đã xử lý 0 · Nhận · Hàng lỗi 0 · Tồn 0", k.Error + " | " + Kn(G));
-            Ok(H.HienNhanMoi == 8 && H.HienNhanLoiXl == 2 && H.HienGiaoLoi == 0 && H.ChuaLam == 10 && H.Ton == 10,
-               "HTSP (chạy thử 11/12): Nhận · Hàng mới 8 · Nhận · Hàng lỗi đã xử lý 2 · Giao · Hàng lỗi 0 · Chưa làm 10 · Tồn 10", Kn(H));
-            Ok(b.Cases[vu].Lech == 0 && b.Cases[vu].HeldAt("GC", HandoverCell.Loi) == 0 && b.Cases[vu].Transit == 0, "Vụ cân, không còn giữ / đang chuyển");
-        }
+        // [PH1112D-SCEN 2026-12-12] K11 ĐÁP ÁN ĐỔI: khách 11/12 20:00 chọn cách B (mockup PH1112_TuSua) — ca chuyển sang SuaScenTh23d.cs (RunTh23d, chạy cuối kịch bản này).
+        //   Trước (cách A): Gia công giữ ô Tồn hàng lỗi đã xử lý (@XONG) → phiếu ô Hàng lỗi đã xử lý; bảng Gia công Giao · Hàng lỗi 2, HTSP Nhận · Hàng lỗi đã xử lý 2.
 
         Console.WriteLine("[K12] Kho giao thẳng Taro (NC đầu Taro) 10, Taro nhận 9 lỗi 1 (không nhận) → Kho nhờ HTSP sửa → HTSP sửa đạt: KHÔNG tính lại Hàng mới");
         {
@@ -621,6 +595,8 @@ public static partial class SuaScen
                    string.Join(",", mg.Select(x => x.Key + "→" + x.Value)));
             }
         }
+
+        await RunTh23d();   // [PH1112D-SCEN 2026-12-12] K11 (cách B) + K20–K25
 
         Console.WriteLine(fails == 0 ? "KẾT QUẢ: ĐẠT hết" : $"KẾT QUẢ: {fails} SAI");
         return fails == 0 ? 0 : 1;

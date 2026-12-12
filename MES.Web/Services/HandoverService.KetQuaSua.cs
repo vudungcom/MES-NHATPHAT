@@ -153,14 +153,16 @@ namespace MES.Web.Services
             var tgt = qtyPass > 0 ? HandoverForm.RepairTarget(row, ngCaseId ?? 0, groupCode) : null;
             bool markOk = false;
             if (groupCode != "GC" || qtyPass <= 0)
-                toNC = qtyPass > 0 && tgt == HandoverLedgerService.RepXong ? HandoverLedgerService.RepXong : null;   // nhóm khác: chỉ có dấu, không chọn NC
+                toNC = qtyPass > 0 && tgt is HandoverLedgerService.RepXong or HandoverLedgerService.RepTot ? tgt : null;   // nhóm khác: chỉ có dấu, không chọn NC · [PH1112D-TU-SUA-MOI] + @TOT
             else if (HandoverLedgerService.IsRepMark(tgt))
             {
                 if (toNC == tgt) markOk = true;
                 else if (row.ApplyWorkflow && ngCaseId is long kq0 && row.Cases.TryGetValue(kq0, out var kqc) && kqc.DetectGroup == "KHO")   // [TH23-KHO-NHO 2026-12-11] chữ: Kho tự phát hiện, Gia công sửa giúp
                     return (false, "Không làm lại NC: hàng Kho tự phát hiện lỗi, Gia công sửa giúp — sửa đạt giữ chờ trả về Kho (nơi báo lỗi, ô Hàng lỗi đã xử lý), không vào NC của Gia công." + (toNC == null ? "" : " Bỏ chọn NC làm tiếp."));   // [TH23-KHO-NHO rà độc lập 11/12 Thấp 7] chữ theo lựa chọn
                 else if (row.ApplyWorkflow)
-                    return (false, HandoverForm.SuaKhongLuiMsg(tgt == HandoverLedgerService.RepOk ? "NC của chiếc lỗi (tính là đã xong NC đó)" : "Gia công đã làm xong (không làm lại NC)"));
+                    return (false, HandoverForm.SuaKhongLuiMsg(tgt == HandoverLedgerService.RepOk ? "NC của chiếc lỗi (tính là đã xong NC đó)"
+                        : tgt == HandoverLedgerService.RepTot ? "Đã làm chưa giao của Gia công (xong NC cuối — bên nhận chưa từng nhận chiếc này)"   // [PH1112D-TU-SUA-MOI]
+                        : "Gia công đã làm xong (không làm lại NC)"));
             }
             if (markOk || HandoverLedgerService.IsRepMark(toNC) && groupCode != "GC") { }   // dấu: không kiểm NC
             else if (HandoverLedgerService.IsRepMark(toNC))

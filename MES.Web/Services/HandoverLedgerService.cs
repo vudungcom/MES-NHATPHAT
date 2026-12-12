@@ -2488,7 +2488,8 @@ namespace MES.Web.Services
                 //       R Nhận · Hàng sửa → Nhận · Hàng mới; R không hiện Giao · Hàng sửa + Nhận · Hàng lỗi đã xử lý (TH3 bước 5 "chuyển 1 chiếc từ Hàng sửa sang Hàng mới,
                 //       không lập phiếu" — 9 / 9 / 0). Trần = số đã gửi S → R ô Hàng sửa của vụ.
                 //   Nguồn: KHÁCH 23/11 (mockup TH3) + 11/12 (PH1112_TH3 cách 2); HÙNG 11/12 14:30.
-                if (rp.NgCaseId is long kcId && knCase.TryGetValue(kcId, out var kc) && rdest == "" && rp.Checks.Sum(c => c.Ok) is var okKn && okKn > 0)
+                // [PH1112D-TU-SUA-MOI 2026-12-12] + dấu @TOT (bộ phận sản xuất là bên giao tự sửa đạt — đích Đã làm, giao lại Hàng mới): ẩn như Kho (nhánh (1)).
+                if (rp.NgCaseId is long kcId && knCase.TryGetValue(kcId, out var kc) && (rdest == "" || rp.ToNC == RepTot) && rp.Checks.Sum(c => c.Ok) is var okKn && okKn > 0)
                 {
                     if (rp.Cell == HandoverCell.Loi && g == kc.S)
                     {
@@ -3304,7 +3305,9 @@ namespace MES.Web.Services
                     Kind = "KQSUA", Group = r.Group, Cell = r.Cell, Qty = r.Pass + r.Fail, Ng = r.Fail, RefId = r.Id, TraVeTxIds = tvs.Select(x => x.Id).ToList(),   // [N18-TRAVE]
                     Text = $"{GroupLabel(r.Group)} ghi Kết quả sửa {r.Pass + r.Fail:0.##} · ô {HandoverCell.Label(r.Cell)}"
                            + (r.NgCaseId is long v0 && v0 > 0 ? $" · {NgCaseNo.Format(v0)}" : "")
-                           + (autoCk.Count > 0
+                           + (autoCk.Count > 0 && r.ToNC == RepTot && RepairDest(inp, r) == "XONG"   // [PH1112D-TU-SUA-MOI] chữ dòng B: hàng tốt của bên giao
+                               ? $" · đạt {r.Pass:0.##} → hàng tốt của {GroupLabel(r.Group)} (Đã làm chưa giao{(r.Group == "GC" ? " — xong NC cuối" : "")}; bên nhận chưa từng nhận, giao lại như Hàng mới; không ghi WTS số lượng)"
+                               : autoCk.Count > 0
                                ? $" · đạt {r.Pass:0.##} → ô Hàng lỗi đã xử lý (không cần KCS xác nhận — N17)" + XlStepNote(RepairDest(inp, r), r.Group)
                                  + (r.Group == "GC" && !string.IsNullOrEmpty(r.ToNC) && !IsRepMark(r.ToNC) && okAuto != 0 ? $" vào {NcText(r.ToNC)}" : "")
                                : $" · đạt {r.Pass:0.##} chờ KCS")
@@ -4097,6 +4100,7 @@ namespace MES.Web.Services
         {
             RepXong => "không làm lại NC (đã làm xong trước lúc phát hiện)",
             RepOk   => "tính là xong NC của vụ (không làm lại NC)",
+            RepTot  => "hàng tốt của bộ phận mình (bên nhận chưa từng nhận — giao như Hàng mới)",   // [PH1112D-TU-SUA-MOI]
             null or "" => "",
             _ => $"làm tiếp {NcText(toNc)}"
         };
@@ -4456,7 +4460,13 @@ namespace MES.Web.Services
         /// <summary>[SUA-OK-NC 2026-11-10] Kết quả sửa Gia công: sửa đạt tính là xong NC của vụ (vụ WTS NG ở NC k).
         ///   Nguồn: KHÁCH 10/11 hỏi tiếp ("mọi trường hợp sửa đều không quay lại NC"); HÙNG 10/11 19:22.</summary>
         public const string RepOk   = "@OK";
-        public static bool IsRepMark(string? toNc) => toNc == RepXong || toNc == RepOk;
+        // [PH1112D-TU-SUA-MOI 2026-12-12] "@TOT" = bên giao là bộ phận sản xuất (Gia công / HTSP / KCS / Đóng gói) TỰ sửa đạt chiếc bên nhận KHÔNG nhận lúc nhận
+        //   (vụ sinh lúc nhận, chặng "KN") → coi là hàng tốt của bên giao: Đã làm chưa giao (Gia công: xong NC cuối), giao lại bằng phiếu Hàng mới (bên nhận ô Hàng mới);
+        //   bảng không hiện Giao · Hàng lỗi (tự sửa) + Nhận · Hàng lỗi đã xử lý của chiếc đó (như Kho — TH3). Trước (cách A, 11/12): "@XONG" → giữ ô Tồn hàng lỗi đã xử lý
+        //   rồi phiếu ô Hàng lỗi đã xử lý → bên nhận. Chứng từ cũ (@XONG) giữ nghĩa cũ. Nguồn: KHÁCH 11/12 20:00 (mockup PH1112_TuSua chọn cách B "giống Kho cho đồng bộ");
+        //   HÙNG 12/12 07:57 OK kế hoạch PH1112d.
+        public const string RepTot  = "@TOT";
+        public static bool IsRepMark(string? toNc) => toNc == RepXong || toNc == RepOk || toNc == RepTot;   // [PH1112D-TU-SUA-MOI] + @TOT
 
         /// <summary>[SUA-XL-GIU] Thứ tự nhóm sản xuất (Kho không tính): Gia công 1 · HTSP 2 · KCS 3 · Đóng gói 4; khác −1.</summary>
         public static int ProdIdx(string? g) => g switch { "GC" => 1, "HTSP" => 2, "KCS" => 3, "PKG" => 4, _ => -1 };
@@ -4478,6 +4488,7 @@ namespace MES.Web.Services
         public static string RepairDest(LedgerInput inp, InRepair rp)
         {
             if (rp.ToNC == RepOk) return rp.Group == "GC" ? "OK" : "";
+            if (rp.ToNC == RepTot) return ProdIdx(rp.Group) > 0 ? "XONG" : "";   // [PH1112D-TU-SUA-MOI] hàng tốt của bên giao: Đã làm (Gia công: xong NC cuối)
             if (rp.ToNC != RepXong || rp.NgCaseId is not long id || !inp.CaseInfo.TryGetValue(id, out var ci)) return "";
             // [SUA-HO-TRA-NGUOC 2026-11-11] + nhóm sửa hộ đứng SAU nơi phát hiện: cũng giữ ô Tồn hàng lỗi đã xử lý (rồi trả ngược đúng nơi phát hiện).
             //   Dấu @XONG cho nhóm sau nơi phát hiện chỉ có từ Gói 16 (HandoverForm.RepairTarget) — chứng từ cũ không đổi nghĩa.

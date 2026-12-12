@@ -401,6 +401,8 @@ namespace MES.Web.Services
                         {
                             e.VeSx = HandoverLedgerService.RepairDest(inp, r) == "GIU" ? 0 : okA;   // như KCS xác nhận đạt ([SUA-XL-GIU])
                             if (e.VeSx == 0) e.Text += $" → Tồn hàng lỗi đã xử lý {GL(r.Group)} (chờ trả nơi phát hiện)";
+                            else if (r.ToNC == HandoverLedgerService.RepTot && HandoverLedgerService.RepairDest(inp, r) == "XONG")   // [PH1112D-TU-SUA-MOI] chỉ chữ
+                                e.Text += $" → hàng tốt của {GL(r.Group)} (bên nhận chưa từng nhận — giao lại như Hàng mới)";
                         }
                         transit += r.Pass - okA;
                         // [N18-TRAVE 2026-11-25] phiếu tự trả chiếc "Sửa chưa đạt" gộp cùng dòng B (ComputeSteps): hàng lỗi đang chuyển về nơi làm lỗi
