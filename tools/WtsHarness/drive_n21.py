@@ -14,7 +14,7 @@ import sys, asyncio, json, re, urllib.request
 from playwright.async_api import async_playwright
 PORT = sys.argv[1]; OUT = sys.argv[2]
 BASE = f"http://127.0.0.1:{PORT}"
-SIX = ["Sửa tại bộ phận mình / XXN KH", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
+SIX = ["Sửa tại bộ phận mình", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
 CAT = "KT-SAI · Sai kích thước"
 fails = 0
 def get(path): return json.loads(urllib.request.urlopen(BASE + path).read().decode())
@@ -99,6 +99,7 @@ async def main():
         ok(len(nb) == 1 and "NC1" in nb[0] and "3" in nb[0], "F1 bước 2 có dòng 'NG ở WTS chưa báo lỗi · NC1' có 3 (mockup TH10 bước 2)", btns)
         await click(m, pg, "NG ở WTS chưa báo lỗi")
         s6 = [((await x.inner_text()).strip(), await x.is_disabled()) for x in await m.locator("div.row.g-1 button.gn-cellbtn").all()]
+        s6 = [x for x in s6 if x[0] != "Xin xác nhận KH (XXN)"]   # [XXN-KH 13/12] nút thứ 7 kiểm ở drive_xxn.py
         ok([x[0] for x in s6] == SIX, "F2 bước 3 đủ 6 nút như mọi hàng lỗi mới", s6)
         await click(m, pg, SIX[3])
         await num(m, pg, 0, 4); await pick_cat(m, pg, CAT)

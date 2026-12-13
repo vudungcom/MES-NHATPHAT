@@ -1,5 +1,5 @@
 ﻿-- =====================================================================================================
--- [XXN-KH] 2026-12-13 — BẢN GỬI HÙNG DUYỆT (CHƯA CHẠY). Gói XXN: tách mục "Xin xác nhận khách hàng (XXN)" khỏi nút "Sửa tại bộ phận mình".
+-- [XXN-KH] 2026-12-13 — ĐÃ CHẠY (Hùng 13/12 08:38: Kind 36 dòng đều NULL · HandoverXxn 0 dòng · 2 CHECK bật, tin cậy). Gói XXN: tách mục "Xin xác nhận khách hàng (XXN)" khỏi nút "Sửa tại bộ phận mình".
 --   Khách chốt Câu hỏi 8 (12/12 20:09): 8.2 A (KCS báo lỗi chỉ cần XXN → KCS giữ chiếc, không bàn giao) · 8.3 A (XXN NG cuối công đoạn →
 --   hàng lỗi ở KCS cùng mã vụ → KCS trả khách xin phôi) · 8.4 A (chỉ KCS bấm "Kết quả XXN"). 8.1 (nhánh a: sửa xong chiếc vẫn là hàng lỗi,
 --   chờ XXN — không ghi "sửa đạt") đang chờ khách tích lại bản sửa 13/12 — SQL này không đổi theo 8.1 (đã có chỗ cho "Sửa xong — chờ XXN").

@@ -17,7 +17,15 @@ public static partial class SuaScen
 
     static HandoverTransaction Tx(AppDbContext db) => db.HandoverTransactions.List.OrderBy(t => t.HandoverTxId).Last();
     static string Btn(List<HandoverForm.FormBtn> bs) => string.Join(" · ", bs.Select(b => (b.On ? "✓" : "✗") + b.Code + (b.On ? "" : "(" + b.Why + ")")));
-    static bool On(List<HandoverForm.FormBtn> bs, params string[] on) => bs.Count == 6 && bs.All(b => b.On == on.Contains(b.Code)) && bs.Where(b => !b.On).All(b => b.Why.Length > 3);
+    // [XXN-KH 2026-12-13] form 7 nút: nút thứ 7 "Xin xác nhận KH (XXN)" kiểm riêng ở kịch bản xxn (SuaScenXxn.cs) — ở đây so 6 nút N23 như cũ, nút XXN phải có
+    //   và xám / bấm được CÙNG nút Sửa (cùng luật chặn: phôi lỗi Taro, hàng làm hộ, hàng đã sửa hỏng lại, vụ làm hộ ở nhóm khác Gia công).
+    static bool On(List<HandoverForm.FormBtn> bs, params string[] on)
+    {
+        var x = bs.SingleOrDefault(b => b.Code == HandoverForm.AXxn); var sua = bs.SingleOrDefault(b => b.Code == HandoverForm.ASua);
+        var six = bs.Where(b => b.Code != HandoverForm.AXxn).ToList();
+        return bs.Count == 7 && x != null && sua != null && x.Label == HandoverForm.LblXxn && x.On == sua.On
+               && six.Count == 6 && six.All(b => b.On == on.Contains(b.Code)) && bs.Where(b => !b.On).All(b => b.Why.Length > 3);
+    }
 
     /// <summary>TH4 dựng: Kho → GC 10 (nhận đủ, NC1) → GC phát hiện 2 lỗi "Vừa nhận, chưa làm NC 1", tích Lỗi công đoạn trước (Kho), Trả nơi làm lỗi → Kho nhận ô Hàng lỗi.</summary>
     static async Task<long> PreTh4(AppDbContext db, HandoverService svc)

@@ -59,7 +59,7 @@
                             <th style="width:62px" class="text-center">Trả khách</th>
                             <th style="width:52px" class="text-center" title="Phôi khách đã gửi bù cho vụ này (Kho nhận vào phôi còn, chưa huỷ) — không vào cân vụ; tối đa = trả khách + huỷ">Đã bù</th>@* [KHACH-GUI-LAI 2026-11-11] *@
                             <th title="Còn nằm ở đâu (ô Hàng lỗi / Hàng sửa) · phiếu chưa nhận">Đang giữ / chuyển</th>
-                            <th style="width:46px" class="text-center" title="Sinh ra = đã xử lý + huỷ + trả khách + đang giữ + đang chuyển">Cân</th>
+                            <th style="width:46px" class="text-center" title="Sinh ra = đã xử lý + huỷ + trả khách + đang giữ + đang chuyển + chờ XXN">Cân</th>
                             <th style="width:56px" class="text-center" title="Phút &quot;Việc không ra sản phẩm&quot; ghi vụ này trên WTS (giờ sửa hàng) — chỉ để tra, không vào số lượng">Giờ sửa</th>
                         </tr>
                     </thead>
@@ -162,11 +162,13 @@
     private void ToggleCase(long id) { if (!_openCases.Remove(id)) _openCases.Add(id); }
     static string CaseRowClass(NgCaseTrace v) => !v.Balanced ? "table-danger" : v.Done ? "text-muted" : "";
     static string Txt(string s) => string.IsNullOrEmpty(s) ? "—" : s;
+    static string XxnLine(NgCaseTrace v) => string.IsNullOrEmpty(v.XxnText) ? "" : "XXN KH: " + v.XxnText;   // [XXN-KH 2026-12-13]
     static string HeldText(NgCaseTrace v)
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(v.DangGiu)) parts.Add(v.DangGiu);
         if (v.DangChuyen != 0) parts.Add($"đang chuyển {v.DangChuyen:0.##}");
+        if (v.ChoXxn != 0) parts.Add($"chờ XXN {v.ChoXxn:0.##} (đi như hàng mới, chờ KCS)");   // [XXN-KH 2026-12-13]
         return parts.Count == 0 ? "xong" : string.Join(" · ", parts);
     }
     static string HopText(LedgerCaseHop h)
@@ -187,6 +189,9 @@
             "KN"    => $"{o} không nhận {h.Qty:0.##} chiếc lỗi lúc nhận — ở lại ô Hàng lỗi {g} (không lập phiếu trả)",   // [TH23-KN 2026-12-11]
             "HUY"   => $"{g} huỷ {h.Qty:0.##}",
             "KHACH" => $"{g} trả khách {h.Qty:0.##}",
+            "SUA" when h.Doc.Contains("XXN KH") => $"{g} xin xác nhận khách hàng (XXN KH) {h.Qty:0.##}" + cell,   // [XXN-KH 2026-12-13]
+            "XN" when h.Doc.Contains("XXN KH") => $"{g} {h.Doc}",   // [XXN-KH] chữ loại lần bấm (khách OK / chờ XXN)
+            "XXN"   => $"{g} Kết quả XXN — khách {(h.Cell == null ? "OK" : "NG")} {h.Qty:0.##}" + (h.Cell == null ? " (khép mã vụ)" : " → ô Hàng lỗi"),   // [XXN-KH]
             "SUA"   => $"{g} sửa tại nhóm {h.Qty:0.##}" + cell,   // [GC-SUA-TAI-CHO] · [N17-KCS-BO 2026-11-23] bỏ "(đạt chờ KCS xác nhận)" — chứng từ mới đạt vào thẳng ô đạt
             "XN"    => h.Other == null ? $"{g} sửa đạt {h.Qty:0.##} (không cần KCS xác nhận)"   // [N17-KCS-BO] dòng tự xác nhận
                                        : $"KCS xác nhận hàng {g} sửa {h.Qty:0.##}",                              // [GC-SUA-TAI-CHO] chứng từ cũ
@@ -203,11 +208,11 @@
             <td>@v.PhatHien<div class="text-muted" style="font-size:10px">@v.Nguon@(string.IsNullOrEmpty(v.GayLoi) ? "" : " · do " + v.GayLoi)</div></td>
             <td>@Txt(v.NhanLoi)</td>
             <td>@Txt(v.Sua)</td>
-            <td>@Txt(v.DaXuLy)</td>
+            <td>@Txt(v.DaXuLy)<span class="d-block text-muted" style="font-size:10px">@XxnLine(v)</span></td>   @* [XXN-KH] *@
             <td class="@NumClass(v.Huy)" title="@v.HuyText">@Num(v.Huy)</td>
             <td class="@NumClass(v.TraKhach)" title="@v.KhachText">@Num(v.TraKhach)</td>
             <td class="@NumClass(v.DaBu)" title="@v.DaBuText">@Num(v.DaBu)</td>   @* [KHACH-GUI-LAI 2026-11-11] *@
-            <td class="@HeldClass(v.DangGiuQty + v.DangChuyen)">@HeldText(v)</td>
+            <td class="@HeldClass(v.DangGiuQty + v.DangChuyen + v.ChoXxn)">@HeldText(v)</td>   @* [XXN-KH] + chờ XXN *@
             <td class="text-center">@(v.Balanced ? "✓" : "lệch")</td>
             <td class="@NumClass(v.GioSua)" title="@v.GioSuaText">@(v.GioSua > 0 ? v.GioSua + " ph" : "—")</td>   @* [ML16-ACT] *@
         </tr>

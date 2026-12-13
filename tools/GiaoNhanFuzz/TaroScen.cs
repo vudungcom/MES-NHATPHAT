@@ -1094,6 +1094,12 @@ public static class TaroScen
                && db.HandoverTransactions.List.Count == nt,
                "T25h Gia công giữ vụ làm hộ ở ô Hàng sửa (HTSP gửi nhờ) → \"Sửa xong, trả nơi gửi\" HTSP / Kho bị chặn bằng luật vụ làm hộ (câu cụ thể), không ghi gì",
                $"{g0.Error} {gr.Error} sua {row.CaseHeld(cs, "GC", HandoverCell.Sua)} | {sx1.Error} | {sx2.Error}");
+            {   // [XXN-3A 2026-12-13] (rà đột biến Y12) vụ làm hộ ở ô Hàng sửa Gia công: 3a "Sửa xong — chờ XXN" (tự trả nơi báo lỗi) → chặn, theo luật làm hộ
+                int nk = db.HandoverRepairResults.List.Count;
+                var a3 = await svc.SaveFormAsync(new FormGiaoRequest { KhPlanDetailId = det, Group = "GC", UserId = U, Kind = HandoverForm.Loi, Pos = "TONSUA", CaseId = cs, Action = HandoverForm.AXxn, XxnOpt = HandoverForm.XxnSauA, Qty = 1 });
+                Ok(!a3.Ok && a3.Error.Contains("theo luật làm hộ") && db.HandoverRepairResults.List.Count == nk && db.HandoverTransactions.List.Count == nt,
+                   "T25h-XXN Gia công giữ vụ làm hộ ở ô Hàng sửa → mục XXN 3a bị chặn (luật làm hộ), không ghi gì", a3.Error);
+            }
             var tl = await svc.SaveFormAsync(new FormGiaoRequest { KhPlanDetailId = det, Group = "GC", UserId = U, Kind = HandoverForm.Loi, Pos = "TONSUA", CaseId = cs, Action = HandoverForm.ATraLai, ToGroup = "HTSP", Qty = 1 });
             Ok(tl.Ok && db.HandoverTransactions.List.Last().ToCell == HandoverCell.Loi, "T25h đối chứng: \"Trả lại\" HTSP ô Hàng lỗi (cùng vụ) → được", tl.Error);
         }

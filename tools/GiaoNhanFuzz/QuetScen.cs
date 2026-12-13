@@ -304,6 +304,10 @@ public static class QuetScen
             // [ACT-SL-VU 2026-12-12] cột mới WorkerActivityLogs.Qty (SQL 27): thử NULL + số nguyên ≥ 1
             Ok(Has("CK_WorkerActivityLogs_Qty", (object?)null) && Has("CK_WorkerActivityLogs_Qty", 1),
                "Q7e [ACT-SL-VU] có phép thử CK_WorkerActivityLogs_Qty (NULL · 1)");
+            Ok(Has("CK_HandoverRepairResults_Kind", (object?)null) && Has("CK_HandoverRepairResults_Kind", HandoverRepairKind.Xxn) && Has("CK_HandoverRepairResults_Kind", HandoverRepairKind.XxnCho)
+               && Has("CK_HandoverXxn_Kind", HandoverRepairKind.KqOk) && Has("CK_HandoverXxn_Kind", HandoverRepairKind.KqNg) && Has("CK_HandoverXxn_Source", HandoverRepairKind.SrcChua)
+               && Has("CK_HandoverXxn_Source", HandoverRepairKind.SrcDa) && Has("CK_HandoverXxn_Group", HandoverService.XxnGroup),
+               "Q7f [XXN-KH] có phép thử CHECK SQL 28 (Kết quả sửa Kind NULL / XXN / XXNCHO · Kết quả XXN OK / NG · ô CHUA / DA · nhóm KCS)");
             var t0 = l.First(t => t.RangBuoc == "CK_HandoverTransactions_FromGroupCode");
             var q = QuetSo.RangBuocCore.Sql("([FromGroupCode]<>[ToGroupCode])", t0);
             Ok(q == "SELECT COUNT(*) FROM (VALUES (@p0, @p1)) x([FromGroupCode], [ToGroupCode]) WHERE NOT (([FromGroupCode]<>[ToGroupCode]))" && l.Count >= 151

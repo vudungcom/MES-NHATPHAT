@@ -174,6 +174,11 @@ namespace MES.Web.Services
                 var c2 = r.CloneRep(); c2.Checks.RemoveAll(c => c.Id == checkId); return c2;
             }).ToList();
         };
+        /// <summary>[XXN-KH 2026-12-13] Huỷ 1 lần KCS bấm Kết quả XXN.</summary>
+        public static Action<LedgerInput> OpVoidXxn(long id) => s =>
+        {
+            s.Xxns = s.Xxns.Where(x => x.Id != id).ToList();
+        };
         /// <summary>[GN-NG-AFTER] Thêm 1 phiếu báo lỗi (Id âm) — dùng khi lưu báo lỗi bị chặn.</summary>
         public static Action<LedgerInput> OpAddNgRep(InNgRep b) => s =>
         {
@@ -193,6 +198,7 @@ namespace MES.Web.Services
             CaseInfo = i.CaseInfo,                  // [VULOI] nhãn vụ lỗi (không góp số)
             Bu = i.Bu,                              // [KHACH-GUI-LAI 2026-11-11] phôi khách gửi bù (thiếu → sổ thử thiếu phôi còn, gợi ý sai). OpVoidBu gán danh sách mới
             TaroGops = i.TaroGops,                  // [TARO-3T-GOP 2026-11-06] rà độc lập 06/11 mục 2: thiếu → tìm đường gỡ tính trên sổ KHÔNG có bộ gộp (ô âm sẵn, gợi ý rỗng)
+            Xxns = i.Xxns,                          // [XXN-KH 2026-12-13] KCS kết thúc XXN (thiếu → sổ thử thiếu khoản chờ XXN / hàng lỗi KCS). OpVoidXxn gán danh sách mới
         };
 
         static string GroupOfPg(string pg) => pg switch

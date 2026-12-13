@@ -29,6 +29,7 @@ if (args.Length > 0 && args[0] == "a2") { return await A2Scen.Run(); }   // [A2-
 if (args.Length > 0 && args[0] == "bench") { await Bench.Run(); return 0; }
 if (args.Length > 0 && args[0] == "sua") { return await SuaScen.Run(); }   // [GC-SUA-TAI-CHO] Kết quả sửa + KCS xác nhận
 if (args.Length > 0 && args[0] == "n23") { return await SuaScen.RunN23(); }
+if (args.Length > 0 && args[0] == "xxn") { return await SuaScen.RunXxn(); }   // [XXN-KH-SCEN 2026-12-13] mục XXN khách hàng + chờ XXN + Kết quả XXN (khách Câu hỏi 8.2–8.4 A 12/12; Hùng 12/12 16:06)
 if (args.Length > 0 && args[0] == "th23") { return await SuaScen.RunTh23(); }   // [TH23-SCEN 2026-12-11] lỗi lúc nhận ở lại bên giao + sửa giúp chiếc chưa từng nhận + Kho tự phát hiện nhờ sửa (khách 11/12 PH1112_TH3 / TH2). Nguồn: KHÁCH 11/12; HÙNG 11/12 14:30
 if (args.Length > 0 && args[0] == "xltu") { return await SuaScen.RunXlTu(); }   // [XLTU-SCEN 2026-12-11] hàng mình sửa đạt giao về nơi báo lỗi: bảng không hiện qua ô Hàng lỗi đã xử lý của mình ([XL-TU-SUA-HIEN]). Nguồn: KHÁCH 11/12; HÙNG 11/12 13:46
 if (args.Length > 0 && args[0] == "n19") { return await SuaScen.RunN19(); }   // [N19-SCEN 2026-11-26] phôi khách gửi bù theo mã vụ Cách A (G-F)
@@ -252,7 +253,8 @@ for (int po = startPo; po < startPo + poCount; po++)
     var kho = new KhoVatLieuService(db, new UserService(null));
 
     var kq = int.TryParse(Environment.GetEnvironmentVariable("KQSUA"), out var kqw) ? kqw : 1;
-    var buW = int.TryParse(Environment.GetEnvironmentVariable("BU"), out var bw0) ? bw0 : 12;   // [KHACH-GUI-LAI 2026-11-11] trọng số thao tác bu (vbu = một nửa)   // [GC-SUA-TAI-CHO] hệ số trọng số 4 thao tác Kết quả sửa
+    var buW = int.TryParse(Environment.GetEnvironmentVariable("BU"), out var bw0) ? bw0 : 12;
+    var xxnW = int.TryParse(Environment.GetEnvironmentVariable("XXN"), out var xw0) ? xw0 : 0;   // [XXN-FUZZ 2026-12-13]   // [KHACH-GUI-LAI 2026-11-11] trọng số thao tác bu (vbu = một nửa)   // [GC-SUA-TAI-CHO] hệ số trọng số 4 thao tác Kết quả sửa
     for (int op = 0; op < opsPerPo; op++)
     {
         var row = (await led.GetLedgerForDetailAsync(1))!;
@@ -278,6 +280,11 @@ for (int po = startPo; po < startPo + poCount; po++)
                        ? (int.TryParse(Environment.GetEnvironmentVariable("FORM23"), out var f23) ? f23 : 14) : 0),
             // [KHACH-GUI-LAI 2026-11-11] Gói 14: Kho nhận phôi khách gửi bù / huỷ phiếu bù (hàm thật). Trọng số 0 khi chưa có vụ trả khách / huỷ (bù) → dãy thao tác seed cũ không đổi tới lúc đó.
             ("bu", row.Cases.Values.Any(c => c.Id > 0 && c.TraKhach + c.Huy > 0) ? buW : 0), ("vbu", row.Bu > 0 ? Math.Max(1, buW / 2) : 0),
+            // [XXN-FUZZ 2026-12-13] mục XXN (1 OK / 3b chờ XXN / 3a phải chặn) + KCS Kết quả XXN OK / NG + huỷ (hàm thật). XXN=<trọng số> (mặc định 0 = tắt: dãy thao tác
+            //   các seed cũ không đổi). Trọng số 0 khi không có vụ giữ / chờ XXN / Kết quả XXN.
+            ("xxn", xxnW > 0 && row.Cases.Values.Any(c => c.Id > 0 && row.Groups.Keys.Any(g0 => c.HeldAt(g0, HandoverCell.Loi) > 0 || c.HeldAt(g0, HandoverCell.Sua) > 0)) ? xxnW : 0),
+            ("xxnkq", xxnW > 0 && row.Cases.Values.Any(c => c.ChoXxn > 0) ? xxnW : 0),
+            ("vxxn", xxnW > 0 && db.HandoverXxns.List.Any(x => x.KhPlanDetailId == 1 && !x.IsVoided) ? Math.Max(1, xxnW / 3) : 0),
             // [N19-BU-VU 2026-11-26] Kho giao Gia công phôi bù theo mã vụ (form thật SaveFormAsync, CaseId). Trọng số 0 khi không có phôi bù chờ giao theo vụ (đáp án đọc bảng)
             //   → dãy thao tác seed cũ không đổi tới lúc đó. N19W=<trọng số> (mặc định 20).
             ("bvgiao", FormHelp.BuVuDb(db, 1).Any(x => x.Value.Moi - x.Value.Giao > 0) ? (int.TryParse(Environment.GetEnvironmentVariable("N19W"), out var n19w) ? n19w : 20) : 0),
@@ -1555,6 +1562,122 @@ for (int po = startPo; po < startPo + poCount; po++)
                     }
                     break;
                 }
+                case "xxn":   // [XXN-FUZZ 2026-12-13] nút "Xin xác nhận KH (XXN)" (vụ đang giữ) — đáp án độc lập đọc bảng NgCases + chứng từ
+                {
+                    var cand = row.Cases.Values.Where(c => c.Id > 0).SelectMany(c => row.Groups.Keys.SelectMany(g0 => new[] { (c, g0, HandoverCell.Loi), (c, g0, HandoverCell.Sua) }))
+                                  .Where(x => x.c.HeldAt(x.g0, x.Item3) > 0).ToList();
+                    if (!cand.Any()) { Inc("skip.xxn"); continue; }
+                    var rr = rnd.NextDouble();
+                    var candS = cand.Where(x => x.Item3 == HandoverCell.Sua).ToList();   // [XXN-3A] 3a: ưu tiên ô Hàng sửa (a.1 hiếm trong fuzz)
+                    var (cs, g, cell) = rr >= 0.7 && candS.Count > 0 && rnd.NextDouble() < 0.7 ? candS[rnd.Next(candS.Count)] : cand[rnd.Next(cand.Count)];
+                    var held = cs.HeldAt(g, cell);
+                    var vc = db.NgCases.List.Single(v => v.NgCaseId == cs.Id);
+                    var opt = rr < 0.4 ? HandoverForm.XxnOk : rr < 0.7 ? HandoverForm.XxnSauB : HandoverForm.XxnSauA;   // [XXN-3A] 3a dùng được (khách 13/12)
+                    bool over = rnd.NextDouble() < 0.06;
+                    int n = over ? (int)held + 1 : rnd.Next(1, (int)held + 1);
+                    bool lhK = LamHoVuDoc(db, cs);
+                    string? expErr = null;
+                    bool a1 = opt == HandoverForm.XxnSauA && cell == HandoverCell.Sua;   // [XXN-3A] a.1: sửa xong tự trả nơi báo lỗi ô LOIV
+                    bool choL = opt == HandoverForm.XxnSauB || opt == HandoverForm.XxnSauA && !a1;   // 3b / 3a ở ô Hàng lỗi (a.2)
+                    if (a1 && row.ApplyWorkflow && g != "GC" && lhK) expErr = "";
+                    else if (a1 && lhK) expErr = "theo luật làm hộ";
+                    else if (a1 && vc.DetectGroupCode == g) expErr = "nơi báo lỗi là chính bộ phận mình";
+                    else if (opt == HandoverForm.XxnSauB && cell != HandoverCell.Loi) expErr = "chỉ cho Gia công / HTSP";
+                    else if (choL && g is not ("GC" or "HTSP")) expErr = "chỉ cho Gia công / HTSP";
+                    else if (choL && (vc.DetectGroupCode != g || lhK || !string.IsNullOrEmpty(cs.HelpFromNc) && lhK)) expErr = "bộ phận mình phát hiện";
+                    else if (row.ApplyWorkflow && g != "GC" && lhK) expErr = "";   // [TARO-LAMHO-NC] vụ làm hộ: chỉ Gia công
+                    var req = new FormGiaoRequest { KhPlanDetailId = 1, Group = g, UserId = Uid(g), Kind = HandoverForm.Loi, Pos = cell == HandoverCell.Loi ? "TONLOI" : "TONSUA",
+                                                    CaseId = cs.Id, Action = HandoverForm.AXxn, XxnOpt = opt, Qty = n };
+                    var cho0 = FormHelp.ChoXxnDb(db, 1, cs.Id);
+                    desc = $"xxn {g} {cell} vu={cs.Id} opt={opt} n={n} held={held} over={over} detect={vc.DetectGroupCode} lh={lhK} exp={expErr}";
+                    var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
+                    int kq0 = db.HandoverRepairResults.List.Count;
+                    var res = await svc.SaveFormAsync(req);
+                    ok = res.Ok;
+                    if (!ok)
+                    {
+                        Inc("rej.xxn");
+                        if (FormHelp.Docs(db, 1) != preDocs || ChuoiHelp.LedgerSig((await led.GetLedgerForDetailAsync(1))!) != preSig) fails.Add($"[XXN form bị chặn mà ghi dở] PO{po} op{op} {desc}: {res.Error}");
+                        if (!over && expErr == null && !res.Error.StartsWith("Không lưu") && !res.Error.Contains("NC")) fails.Add($"[XXN form trong đáp án bị từ chối] PO{po} op{op} {desc}: {res.Error}");
+                        if (over && expErr == null && !res.Error.Contains("tối đa")) fails.Add($"[XXN form vượt trần không bị trần chặn] PO{po} op{op} {desc}: {res.Error}");
+                        if (expErr is string ee && ee != "" && !res.Error.Contains(ee)) fails.Add($"[XXN form chặn sai lời] PO{po} op{op} {desc}: cần \"{ee}\" · {res.Error}");
+                        break;
+                    }
+                    Inc("xxn.form." + opt + "." + g);
+                    if (over || expErr != null) { fails.Add($"[XXN form lọt] PO{po} op{op} {desc}"); break; }
+                    checks++;
+                    var kr = db.HandoverRepairResults.List.Last();
+                    var expKind = opt == HandoverForm.XxnOk ? HandoverRepairKind.Xxn : opt == HandoverForm.XxnSauA ? HandoverRepairKind.SuaCho : HandoverRepairKind.XxnCho;
+                    if (db.HandoverRepairResults.List.Count != kq0 + 1 || kr.Kind != expKind || kr.QtyPass != (a1 ? 0 : n) || kr.QtyFail != (a1 ? n : 0) || kr.NgCaseId != cs.Id || kr.SourceCell != cell)
+                        fails.Add($"[XXN Kết quả sửa sai] PO{po} op{op} {desc}: {kr.Kind} {kr.QtyPass}/{kr.QtyFail} vụ {kr.NgCaseId} ô {kr.SourceCell}");
+                    if (a1)
+                    {   // [XXN-3A] phiếu tự trả nơi báo lỗi (đọc bảng NgCases — độc lập với sổ)
+                        var tvx = db.HandoverTransactions.List.Last();
+                        if (!HandoverCell.IsTraVe(tvx.ToCell) || tvx.FromGroupCode != g || tvx.ToGroupCode != vc.DetectGroupCode || tvx.QtyIssued != n || tvx.NgCaseId != cs.Id || tvx.FromCell != HandoverCell.Loi)
+                            fails.Add($"[XXN 3a phiếu tự trả sai] PO{po} op{op} {desc}: #{tvx.HandoverTxId} {tvx.FromGroupCode}->{tvx.ToGroupCode} {tvx.ToCell} {tvx.QtyIssued}");
+                        Inc("xxn.a1");
+                    }
+                    var ax = (await led.GetLedgerForDetailAsync(1))!;
+                    var expCho = cho0 + (choL ? n : 0);
+                    if (ax.Cases[cs.Id].ChoXxn != expCho || FormHelp.ChoXxnDb(db, 1, cs.Id) != expCho)
+                        fails.Add($"[XXN chờ XXN sai] PO{po} op{op} {desc}: sổ {ax.Cases[cs.Id].ChoXxn} · bảng {FormHelp.ChoXxnDb(db, 1, cs.Id)} · cần {expCho}");
+                    if (ax.Cases[cs.Id].HeldAt(g, cell) != held - n) fails.Add($"[XXN vụ còn giữ sai] PO{po} op{op} {desc}: {ax.Cases[cs.Id].HeldAt(g, cell)}/{held - n}");
+                    break;
+                }
+                case "xxnkq":   // [XXN-FUZZ] KCS bấm Kết quả XXN (8.3 A, 8.4 A)
+                {
+                    var cand = row.Cases.Values.Where(c => c.Id > 0 && c.ChoXxn > 0).ToList();
+                    if (!cand.Any()) { Inc("skip.xxnkq"); continue; }
+                    var cs = cand[rnd.Next(cand.Count)];
+                    var cho = FormHelp.ChoXxnDb(db, 1, cs.Id);
+                    var xk = rnd.NextDouble() < 0.5 ? HandoverRepairKind.KqOk : HandoverRepairKind.KqNg;
+                    var src = xk == HandoverRepairKind.KqOk ? null : rnd.NextDouble() < 0.5 ? HandoverRepairKind.SrcChua : HandoverRepairKind.SrcDa;
+                    var K = row.G("KCS");
+                    var cellHave = src == HandoverRepairKind.SrcChua ? K.ChuaLam : src == HandoverRepairKind.SrcDa ? K.ConGiao : decimal.MaxValue;
+                    var cap = xk == HandoverRepairKind.KqOk || !row.ApplyWorkflow ? cho : Math.Max(0, Math.Min(cho, cellHave));
+                    bool over = rnd.NextDouble() < 0.08;
+                    int n = over ? (int)cap + 1 : cap <= 0 ? 1 : rnd.Next(1, (int)cap + 1);
+                    bool wrongUser = rnd.NextDouble() < 0.05;
+                    var uid = wrongUser ? FuzzPerm.GcOnlyUser(db) : Uid("KCS");
+                    desc = $"xxnkq vu={cs.Id} {xk} {src} n={n} cho={cho} cap={cap} cell={cellHave} wrongUser={wrongUser}";
+                    var preDocs = FormHelp.Docs(db, 1); int x0 = db.HandoverXxns.List.Count;
+                    var res = await svc.SaveXxnResultAsync(1, cs.Id, xk, n, src, null, uid);
+                    ok = res.Ok;
+                    bool expOk = !wrongUser && n <= cap;
+                    if (!ok)
+                    {
+                        Inc("rej.xxnkq");
+                        if (FormHelp.Docs(db, 1) != preDocs || db.HandoverXxns.List.Count != x0) fails.Add($"[Kết quả XXN bị chặn mà ghi dở] PO{po} op{op} {desc}: {res.Error}");
+                        if (expOk && !res.Error.StartsWith("Không lưu")) fails.Add($"[Kết quả XXN trong trần bị từ chối] PO{po} op{op} {desc}: {res.Error}");
+                        if (wrongUser && !res.Error.Contains("quyền")) fails.Add($"[Kết quả XXN người không quyền chặn sai lời] PO{po} op{op} {desc}: {res.Error}");
+                        break;
+                    }
+                    Inc("xxn.kq." + xk + (src ?? ""));
+                    if (!expOk) { fails.Add($"[Kết quả XXN lọt] PO{po} op{op} {desc}"); break; }
+                    checks++;
+                    var ax = (await led.GetLedgerForDetailAsync(1))!;
+                    if (ax.Cases[cs.Id].ChoXxn != cho - n || FormHelp.ChoXxnDb(db, 1, cs.Id) != cho - n) fails.Add($"[Kết quả XXN chờ XXN sai] PO{po} op{op} {desc}: {ax.Cases[cs.Id].ChoXxn}/{cho - n}");
+                    var expLoi = row.Cases[cs.Id].HeldAt("KCS", HandoverCell.Loi) + (xk == HandoverRepairKind.KqNg ? n : 0);
+                    if (ax.Cases[cs.Id].HeldAt("KCS", HandoverCell.Loi) != expLoi) fails.Add($"[Kết quả XXN NG chưa vào ô Hàng lỗi KCS] PO{po} op{op} {desc}");
+                    if (ax.Cases[cs.Id].SinhRa != row.Cases[cs.Id].SinhRa) fails.Add($"[Kết quả XXN NG sinh thêm vụ] PO{po} op{op} {desc}");
+                    break;
+                }
+                case "vxxn":   // [XXN-FUZZ] huỷ Kết quả XXN
+                {
+                    var xs = db.HandoverXxns.List.Where(x => x.KhPlanDetailId == 1 && !x.IsVoided).ToList();
+                    if (!xs.Any()) { Inc("skip.vxxn"); continue; }
+                    var x = xs[rnd.Next(xs.Count)];
+                    var cho = FormHelp.ChoXxnDb(db, 1, x.NgCaseId);
+                    desc = $"vxxn #{x.HandoverXxnId} vu={x.NgCaseId} {x.Kind} {x.SourceCell} n={x.Qty} cho={cho}";
+                    var deny = await svc.VoidXxnResultAsync(x.HandoverXxnId, "huy thu", FuzzPerm.GcOnlyUser(db));
+                    if (deny.Ok) fails.Add($"[Quyền huỷ Kết quả XXN] PO{po} op{op} {desc}");
+                    var res = await svc.VoidXxnResultAsync(x.HandoverXxnId, "huy thu", x.CreatedBy);
+                    ok = res.Ok;
+                    if (!ok) { Inc("rej.vxxn"); if (!res.Error.StartsWith("Không lưu")) fails.Add($"[Huỷ Kết quả XXN bị từ chối lạ] PO{po} op{op} {desc}: {res.Error}"); break; }
+                    Inc("xxn.void." + x.Kind);
+                    if (FormHelp.ChoXxnDb(db, 1, x.NgCaseId) != cho + x.Qty) fails.Add($"[Huỷ Kết quả XXN chờ XXN sai] PO{po} op{op} {desc}");
+                    break;
+                }
                 case "form23":   // [N23-FUZZ 2026-11-25] Sửa tại bộ phận mình (vụ đang giữ) + giao đến / chưa đạt tự trả — đáp án độc lập đọc bảng NgCases + chứng từ
                 {
                     var cand = row.Cases.Values.Where(c => c.Id > 0).SelectMany(c => row.Groups.Keys.SelectMany(g0 => new[] { (c, g0, HandoverCell.Loi), (c, g0, HandoverCell.Sua) }))
@@ -2714,7 +2837,9 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
         {   // [LAMHO-NHAN-NG 2026-11-08] đáp án độc lập: vụ "NG lúc nhận phiếu theo NC" = vụ của lần nhận còn hiệu lực có NG trên phiếu giao làm hộ / trả hàng làm hộ (đọc DB)
             checks++;
             var helpTx2 = db.HandoverTransactions.List.Where(t => t.KhPlanDetailId == 1 && !t.IsVoided && t.Purpose is HandoverPurpose.HelpSend or HandoverPurpose.HelpReturn && t.FromCell != HandoverCell.Loi
-                && t.FromGroupCode != "KHO").Select(t => t.HandoverTxId).ToHashSet();   // trừ phiếu trả chiếc làm hộ bị lỗi (mang vụ) · [KHO-TARO-THANG 12/11] trừ Kho giao thẳng Taro (phôi lỗi lúc nhận = vụ thường, trả Kho)
+                && !(t.FromGroupCode == "KHO" && t.Purpose == HandoverPurpose.HelpSend)).Select(t => t.HandoverTxId).ToHashSet();   // trừ phiếu trả chiếc làm hộ bị lỗi (mang vụ) · [KHO-TARO-THANG 12/11] trừ Kho giao thẳng Taro (phôi lỗi lúc nhận = vụ thường, trả Kho)
+                //   [XXN-KH fuzz 1303 PO2] chỉ trừ phiếu GIAO theo NC của Kho (= Kho giao thẳng Taro, như sổ IsKhoTaro) — Kho TRẢ hàng làm hộ về Gia công, NG lúc nhận
+                //   vẫn là vụ làm hộ như mọi nhóm làm hộ (đáp án cũ trừ cả phiếu trả → báo sai oan; sổ không đổi)
             var expNhan = db.HandoverReceives.List.Where(r => !r.IsVoided && r.QtyNg > 0 && r.NgCaseId != null && helpTx2.Contains(r.HandoverTxId)).Select(r => r.NgCaseId!.Value).ToHashSet();
             var lech = row.Cases.Values.Where(x => x.Id > 0 && x.LamHoNhan != expNhan.Contains(x.Id)).Select(x => $"{x.No} sổ {x.LamHoNhan}").ToList();
             if (lech.Any()) F("[LAMHO-NHAN-NG] cờ vụ NG lúc nhận phiếu theo NC ≠ đáp án", string.Join(", ", lech));
@@ -2722,7 +2847,7 @@ async Task CheckAll(AppDbContext db, HandoverLedgerService led, int po, int op, 
         var trv = HandoverNgTrace.Build((await led.GetInputForDetailAsync(1))!, null, steps);
         checks++;
         var sSinh = row.Cases.Values.Sum(x => x.SinhRa); var sChuyen = row.Cases.Values.Sum(x => x.Transit);
-        var sXl = row.Cases.Values.Sum(x => x.DaXuLyTotal);
+        var sXl = row.Cases.Values.Sum(x => x.DaXuLyTotal + x.ChoXxn);   // [XXN-KH 2026-12-13] chiếc chờ XXN đã rời ô giữ hàng lỗi, đi như hàng mới — đường đi hàng lỗi tính là "về sản xuất" 
         {   // [N19-BU-VU 2026-11-26] phôi bù giao theo mã vụ vào cân vụ (Bù vào) nhưng không phải hàng lỗi (đường đi hàng lỗi không có): trừ phần đó — đọc thẳng bảng
             var bvIds = db.HandoverTransactions.List.Where(t => t.KhPlanDetailId == 1 && !t.IsVoided && t.ToCell == HandoverCell.BuVu).ToList();
             var bvNhan = bvIds.Sum(t => db.HandoverReceives.List.Where(r => r.HandoverTxId == t.HandoverTxId && !r.IsVoided).Sum(r => r.QtyOk + r.QtyNg));

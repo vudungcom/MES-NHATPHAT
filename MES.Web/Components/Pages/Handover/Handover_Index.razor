@@ -585,7 +585,7 @@ else
                                             @* [PH1112-THE-NHAN 2026-12-11] thẻ chờ nhận ghi việc theo tên nút như Lịch sử ([D6-LS-VIEC]); chữ ô cũ ở chú thích khi rê chuột. Chỉ hiển thị.
                                                Khách test 11/12 TH10 ý 2 (ảnh: KCS "Trả nơi làm lỗi" → thẻ Gia công ghi "gửi nhờ sửa"). Nguồn: KHÁCH 11/12; HÙNG 11/12 17:37 "làm được thì làm luôn" *@
                                             @{ var pRaw = p.TraVe ? HandoverCell.LoiVe : p.BuVu ? HandoverCell.BuVu : p.ToCell; var pCfl = CellFlow(pp, sendCell, pRaw); }
-                                            <span class="badge @PurposeBadge(pp)" style="font-size:10px" title="@pCfl">@(HandoverForm.LogViec(pp, sendCell, pRaw, p.IsAutoReturn) ?? pCfl)</span>
+                                            <span class="badge @PurposeBadge(pp)" style="font-size:10px" title="@pCfl">@(p.TraVe && SuaChoTv(p.FromGroupCode, p.NgCaseId, p.IssuedAt) ? LblSuaChoTv : HandoverForm.LogViec(pp, sendCell, pRaw, p.IsAutoReturn) ?? pCfl)</span>   @* [XXN-3A] *@
                                             @if (p.IsAutoReturn)
                                             {
                                                 @* [GN-RECV-NG] mục 38: phiếu trả tự lập khi bên kia đếm NG lúc nhận *@
@@ -807,6 +807,33 @@ else
     </div>
 }
 
+@* ── [XXN-KH 2026-12-13] MODAL "KẾT QUẢ XXN" (mockup Câu hỏi 8 — KCS cuối công đoạn): OK = khép mã vụ (không đổi số) · NG = chiếc thành hàng lỗi ở KCS (cùng mã vụ)
+      → trả khách xin phôi. Máy chủ: HandoverService.SaveXxnResultAsync (quyền KCS, trần chờ XXN + ô KCS, khoá PO, K5). Nguồn: KHÁCH 12/12 20:09 (8.3 A, 8.4 A); HÙNG 12/12 16:06. ── *@
+@if (_showXxnModal && _selectedRow != null)
+{
+    <div class="mes-modal-backdrop">
+        <div class="mes-modal" @onclick:stopPropagation style="width:500px;max-height:85vh;display:flex;flex-direction:column">
+            <div class="mes-modal-header">
+                <div>
+                    <h6 class="mb-0"><i class="bi bi-patch-question me-2"></i>Kết quả xin xác nhận khách hàng (XXN)</h6>
+                    <div style="font-size:12px;color:#888;margin-top:2px">
+                        <strong>@_selectedRow.PartNo</strong>
+                        <span class="ms-2">@_selectedRow.PlanNo / @_selectedRow.PurchaseOrder</span>
+                    </div>
+                </div>
+                <button class="btn-close btn-sm" @onclick="CloseModals"></button>
+            </div>
+            <div class="mes-modal-body" style="overflow-y:auto;flex:1">
+                @XxnModalBody()
+            </div>
+            <div class="mes-modal-footer">
+                <button class="btn btn-sm btn-secondary" @onclick="CloseModals">Đóng</button>
+                <button class="btn btn-sm btn-primary" disabled="@(!XxnCanSave || _xxnSaving)" @onclick="SaveXxnAsync">@(_xxnSaving ? "Đang xử lý..." : "Lưu")</button>
+            </div>
+        </div>
+    </div>
+}
+
 @* ── MODAL LỊCH SỬ ── *@
 @if (_showLogModal)
 {
@@ -818,7 +845,7 @@ else
             </div>
             <div class="mes-modal-body p-0">
                 @PageErrorBanner()   @* [PAGE-ERR2] *@
-                @if (!_logItems.Any() && !_ngLogs.Any() && !_repairLogs.Any() && !_buLogs.Any())   @* [GC-SUA-TAI-CHO] + Kết quả sửa · [KHACH-GUI-LAI] + phiếu bù *@
+                @if (!_logItems.Any() && !_ngLogs.Any() && !_repairLogs.Any() && !_buLogs.Any() && !_xxnLogs.Any())   @* [XXN-KH] + Kết quả XXN *@   @* [GC-SUA-TAI-CHO] + Kết quả sửa · [KHACH-GUI-LAI] + phiếu bù *@
                 {
                     <p class="text-muted text-center py-4">Chưa có lịch sử giao nhận.</p>
                 }
@@ -869,6 +896,30 @@ else
                         }
                     </div>
                 }
+                @* [XXN-KH 2026-12-13] Kết quả XXN của KCS (khách OK / NG cho chiếc chờ XXN) *@
+                @foreach (var xx in _xxnLogs.Where(x => LogCaseOk(x.NgCaseId)))
+                {
+                    <div class="@XxnCardClass(xx)" style="border-left:3px solid #fd7e14;order:@OrdXxn(xx.Id)">
+                        <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                            <span class="small text-muted">Kết quả XXN #@xx.Id</span>
+                            <span class="@XxnBadgeClass(xx)">@XxnBadgeText(xx)</span>
+                            <span class="small text-muted">@xx.CreatedAt.ToString("dd/MM/yyyy HH:mm")</span>
+                            <span class="small text-muted">by @xx.CreatedByName</span>
+                            @if (xx.IsVoided) { <span class="badge bg-secondary" title="@xx.VoidReason">ĐÃ HUỶ</span> }
+                            @if (ShowVoidXxnBtn(xx))
+                            {
+                                <button class="btn btn-xs btn-outline-danger ms-auto" style="font-size:10px;padding:1px 6px" @onclick="() => VoidXxnFromLog(xx.Id)">
+                                    <i class="bi bi-trash me-1"></i>Huỷ Kết quả XXN
+                                </button>
+                            }
+                        </div>
+                        <div class="small">@xx.Text @CaseChip(xx.NgCaseId)@(string.IsNullOrEmpty(xx.Notes) ? "" : " · " + xx.Notes)</div>
+                        @if (xx.IsVoided)
+                        {
+                            <div class="small text-muted">Huỷ: @xx.VoidReason · @xx.VoidedByName · @(xx.VoidedAt?.ToString("dd/MM HH:mm"))</div>
+                        }
+                    </div>
+                }
                 @* [GC-SUA-TAI-CHO] Kết quả sửa + lần KCS xác nhận *@
                 @foreach (var rp in _repairLogs.Where(RepairCardOk))   @* [PH1112C-LS-GOP] Kết quả sửa đã gộp vào thẻ phiếu cùng lần lưu: không hiện thẻ riêng *@
                 {
@@ -911,6 +962,8 @@ else
                     var rawTo = tx.TraVe ? HandoverCell.LoiVe : tx.BuVu ? HandoverCell.BuVu : tx.ToCell;   // [D6-LS-VIEC] ô chỉ định thô (LOIV / XLBU)
                     var cfl = CellFlow(lp, sc, rawTo);
                     var viec = HandoverForm.LogViec(lp, sc, rawTo, tx.SourceReceiveId != null);
+                    if (LogMergedRepair(tx.HandoverTxId) is { Kind: HandoverRepairKind.Xxn }) viec = tx.FromCell == HandoverCell.Xl ? "XXN KH OK — giao nơi báo lỗi" : "XXN KH OK — giao như Hàng mới";   // [XXN-KH] cùng lần lưu với mục XXN chọn 1 OK (rà độc lập T5)
+                    if (tx.TraVe && SuaChoTv(tx.FromGroupCode, tx.NgCaseId, tx.IssuedAt)) viec = LblSuaChoTv;   // [XXN-3A] phiếu tự trả chiếc a.1 sửa xong chờ XXN
                     <div class="border-bottom p-3 @(tx.IsVoided ? "bg-light" : "")" style="order:@OrdTx(tx.HandoverTxId)">
                         <div class="d-flex align-items-center gap-2 mb-1 flex-wrap">
                             <span class="small text-muted">#@tx.HandoverTxId</span>
@@ -1259,6 +1312,8 @@ else
     // [GC-SUA-TAI-CHO] KCS xác nhận hàng sửa (ghi Kết quả sửa: GiaoXuLyModal [GN-FORM1])
     List<HandoverRepairItem> _repairLogs = new();
     List<HandoverReplacementItem> _buLogs = new();   // [KHACH-GUI-LAI 2026-11-11] phiếu khách gửi bù
+    List<HandoverService.HandoverXxnItem> _xxnLogs = new();   // [XXN-KH 2026-12-13] Kết quả XXN của KCS
+    long    _voidingXxnId;                             // [XXN-KH]
     long    _voidingBuId;                              // [KHACH-GUI-LAI]
     List<HandoverRepairItem> _kcsRepairs = new();
     long    _expandedRepairId;
@@ -1379,6 +1434,23 @@ else
                    chiếc đó nên Tồn trông như hàng tốt. Chỉ hiển thị. Nguồn: KHÁCH 12/12 (Google Sheet test giao nhận, TH3 cột L — PO 0004629617 Kho Tồn 5 "nhìn như 5 hàng mới tốt,
                    nhưng giao thì phải chọn ô hàng lỗi"); HÙNG 12/12 14:16 "hiểu thì sửa luôn". *@
                 <span class="d-block text-nowrap" style="font-size:9.5px;color:#b02a37" title="Hàng lỗi bộ phận đang giữ (ô Hàng lỗi): tính vào Tồn, không phải hàng tốt — giao đi / sửa ở form Giao / xử lý hàng → Hàng lỗi">hàng lỗi @g.LoiGiu.ToString("0.##")</span>
+            }
+            @if (c.Key == "Ton" && SuaChoCases(row, g.Code).Count > 0)
+            {
+                @* [XXN-3A 2026-12-13] nhánh a.1: chiếc bộ phận khác sửa xong quay về nơi báo lỗi (ô Hàng lỗi, cột Hàng sửa trả về chưa đạt) — chờ nơi báo lỗi XXN
+                   bằng form Giao / xử lý hàng → Hàng lỗi → mục XXN. Chỉ hiển thị. Nguồn: KHÁCH 13/12 14:36; HÙNG 13/12 14:41. *@
+                <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc bộ phận khác sửa xong, vẫn là hàng lỗi (ô Hàng lỗi — cột Hàng sửa trả về chưa đạt): xin xác nhận khách hàng ở form Giao / xử lý hàng → Hàng lỗi → nút XXN">sửa xong, chờ XXN @SuaChoCases(row, g.Code).Sum(x => HandoverForm.SuaChoWait(x, g.Code)).ToString("0.##") (@string.Join(", ", SuaChoCases(row, g.Code).Select(x => x.No)))</span>
+            }
+            @if (c.Key == "Ton" && g.Code == HandoverService.XxnGroup && XxnCases(row).Count > 0)
+            {
+                @* [XXN-KH 2026-12-13] mockup Câu hỏi 8: dưới Tồn KCS "chờ XXN n (vụ …)" + nút "Kết quả XXN" (chỉ hiện khi có chiếc chờ XXN; 8.4 A chỉ KCS bấm).
+                   Chiếc chờ XXN đi qua các NC cùng hàng mới (tính vào Tồn của bộ phận đang giữ). Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09. *@
+                <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc lỗi đi tiếp như hàng mới (XXN khách hàng sau gia công) — chờ KCS bấm Kết quả XXN">chờ XXN @XxnCases(row).Sum(x => x.ChoXxn).ToString("0.##") (@string.Join(", ", XxnCases(row).Select(x => x.No)))</span>
+                @if (prev == null && _myEditGroups.Contains(HandoverService.XxnGroup))
+                {
+                    <button type="button" class="btn btn-warning d-block mx-auto mt-1 text-nowrap" style="font-size:10px;padding:0 4px;line-height:1.5" title="KCS kết thúc xin xác nhận khách hàng cho chiếc chờ XXN"
+                            @onclick:stopPropagation @onclick="() => OpenXxnModal(row)">Kết quả XXN</button>
+                }
             }
             @if (c.Key == "Ton" && g.XlGiu > 0)
             {
@@ -1921,6 +1993,7 @@ else
     Dictionary<string, int> _logOrd = new();
     string LogOrderText => _logAsc ? "Cũ → mới" : "Mới → cũ";
     int OrdBu(long id) => _logOrd.TryGetValue("U" + id, out var o) ? o : 0;
+    int OrdXxn(long id) => _logOrd.TryGetValue("X" + id, out var o) ? o : 0;   // [XXN-KH]
     int OrdNg(long id) => _logOrd.TryGetValue("B" + id, out var o) ? o : 0;
     int OrdRp(long id) => _logOrd.TryGetValue("R" + id, out var o) ? o : 0;
     int OrdTx(long id) => _logOrd.TryGetValue("T" + id, out var o) ? o : 0;
@@ -1931,12 +2004,13 @@ else
     {
         var all = new List<(string Key, DateTime At)>();
         all.AddRange(_buLogs.Select(x => ("U" + x.Id, x.ReceivedAt)));
+        all.AddRange(_xxnLogs.Select(x => ("X" + x.Id, x.CreatedAt)));   // [XXN-KH]
         all.AddRange(_ngLogs.Select(x => ("B" + x.Id, x.CreatedAt)));
         all.AddRange(_repairLogs.Select(x => ("R" + x.Id, x.CreatedAt)));
         all.AddRange(_logItems.Select(x => ("T" + x.HandoverTxId, x.IssuedAt)));
         var sorted = _logAsc ? all.OrderBy(x => x.At).ThenBy(x => x.Key).ToList() : all.OrderByDescending(x => x.At).ThenByDescending(x => x.Key).ToList();
         _logOrd = sorted.Select((x, i) => (x.Key, i)).ToDictionary(x => x.Key, x => x.i);
-        _logCaseIds = _buLogs.Select(x => (long?)x.NgCaseId).Concat(_ngLogs.Select(x => x.NgCaseId)).Concat(_repairLogs.Select(x => x.NgCaseId))
+        _logCaseIds = _buLogs.Select(x => (long?)x.NgCaseId).Concat(_xxnLogs.Select(x => (long?)x.NgCaseId)).Concat(_ngLogs.Select(x => x.NgCaseId)).Concat(_repairLogs.Select(x => x.NgCaseId))   // [XXN-KH] + Kết quả XXN (rà độc lập T1: giữ Kết quả sửa)
             .Concat(_logItems.Select(x => x.NgCaseId)).Concat(_logItems.SelectMany(x => x.Receives).Select(r => r.NgCaseId))
             .Where(x => x is > 0).Select(x => x!.Value).Distinct().OrderBy(x => x).ToList();
         if (_logCase is long lc && !_logCaseIds.Contains(lc)) _logCase = null;
@@ -2017,6 +2091,17 @@ else
         _voidReason      = "";
         _modalError      = "";
         _showVoidConfirm = true;
+    }
+
+    // ── [XXN-KH 2026-12-13] Huỷ Kết quả XXN (Lịch sử): người bấm hoặc quyền Sửa KCS (máy chủ kiểm lại + K5) ──
+    bool ShowVoidXxnBtn(HandoverService.HandoverXxnItem x)
+        => !x.IsVoided && HandoverService.CanVoidXxn(x.CreatedBy, _currentUserId, _myEditGroups);
+
+    void VoidXxnFromLog(long id)
+    {
+        _voidMode = "XXN"; _voidingXxnId = id;
+        _voidingTxId = 0; _voidingReceiveId = 0; _voidingNgId = 0; _voidingRepairId = 0; _voidingRepairCheckId = 0; _voidingBuId = 0;
+        _voidReason = ""; _modalError = ""; _showVoidConfirm = true;
     }
 
     // ── [KHACH-GUI-LAI 2026-11-11] Huỷ phiếu khách gửi bù (Lịch sử): người nhập hoặc quyền Sửa Kho (máy chủ kiểm lại) ──
@@ -2125,7 +2210,9 @@ else
     }
 
     static string RepairCellText(HandoverRepairItem r)
-        => $"lấy từ ô {HandoverCell.Label(r.SourceCell)} · đạt {r.QtyPass:0.##}" + (r.QtyFail != 0 ? $" · không đạt {r.QtyFail:0.##} → ô Hàng lỗi" : "")
+        => (HandoverRepairKind.IsXxn(r.Kind)   // [XXN-KH 2026-12-13] mục XXN: không phải sửa
+               ? $"{HandoverLedgerService.RepKindText(r.Kind)} · lấy từ ô {HandoverCell.Label(r.SourceCell)} · {r.QtyPass:0.##} chiếc"
+               : $"lấy từ ô {HandoverCell.Label(r.SourceCell)} · đạt {r.QtyPass:0.##}") + (r.QtyFail != 0 ? $" · không đạt {r.QtyFail:0.##} → ô Hàng lỗi" : "")
            + (string.IsNullOrEmpty(r.ToNC) ? "" : " · " + HandoverLedgerService.RepMarkText(r.ToNC));   // [SUA-XL-GIU] dấu → chữ
 
     /// <summary>[GC-SUA-TAI-CHO] Mục "Hàng sửa chờ KCS xác nhận" trong modal Nhận (nhóm KCS).</summary>
@@ -2221,12 +2308,12 @@ else
                     <span class="small text-muted">Cùng lần lưu:</span>
                 }
                 <span class="small text-muted">Kết quả sửa #@r.Id</span>
-                <span class="badge @(r.IsVoided ? "bg-secondary" : "bg-success")">@HandoverLedgerService.GroupLabel(r.GroupCode) · sửa tại nhóm</span>
+                <span class="badge @(r.IsVoided ? "bg-secondary" : HandoverRepairKind.IsXxn(r.Kind) ? "bg-warning text-dark" : "bg-success")">@HandoverLedgerService.GroupLabel(r.GroupCode) · @(HandoverRepairKind.IsXxn(r.Kind) ? "XXN KH" : "sửa tại nhóm")</span>   @* [XXN-KH] *@
                 <span class="small text-muted">@r.CreatedAt.ToString("dd/MM/yyyy HH:mm")</span>
                 <span class="small text-muted">by @r.CreatedByName</span>
                 @if (r.IsVoided) { <span class="badge bg-secondary" title="@r.VoidReason">ĐÃ HUỶ</span> }
                 else if (r.Waiting > 0) { <span class="badge bg-warning text-dark">chờ KCS @r.Waiting.ToString("0.##")</span> }
-                else if (r.AutoOk) { <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle" title="Sửa đạt vào thẳng ô đạt — không cần KCS xác nhận (khách 23/11)">đạt không cần KCS</span> }   @* [N17-KCS-BO] *@
+                else if (r.AutoOk && !HandoverRepairKind.IsXxn(r.Kind)) { <span class="badge bg-success-subtle text-success-emphasis border border-success-subtle" title="Sửa đạt vào thẳng ô đạt — không cần KCS xác nhận (khách 23/11)">đạt không cần KCS</span> }   @* [N17-KCS-BO] · [XXN-KH] XXN không ghi "đạt" *@
                 @if (ShowVoidRepairBtn(r))
                 {
                     <button class="btn btn-xs btn-outline-danger ms-auto" style="font-size:10px;padding:1px 6px" @onclick="() => VoidRepairFromLog(r.Id)">
@@ -2578,6 +2665,7 @@ else
             _ngLogs       = await HandoverSvc.GetNgReportsAsync(khPlanDetailId);   // [GN-NG-AFTER]
             _repairLogs   = await HandoverSvc.GetRepairsAsync(khPlanDetailId);     // [GC-SUA-TAI-CHO]
             _buLogs       = await HandoverSvc.GetReplacementsAsync(khPlanDetailId); // [KHACH-GUI-LAI]
+            _xxnLogs      = await HandoverSvc.GetXxnsAsync(khPlanDetailId);         // [XXN-KH]
         }, Logger, "tải Lịch sử phiếu");
         if (err != null) { _pageError = err; _pageErrorDetailId = khPlanDetailId; return; }
         RebuildLogOrder();   // [LS-THOIGIAN]
@@ -2634,6 +2722,8 @@ else
         (bool ok, string err) result;
         if (_voidMode == "BU")   // [KHACH-GUI-LAI 2026-11-11]
             result = await HandoverSvc.VoidReplacementAsync(_voidingBuId, _voidReason.Trim(), _currentUserId);
+        else if (_voidMode == "XXN")   // [XXN-KH]
+            result = await HandoverSvc.VoidXxnResultAsync(_voidingXxnId, _voidReason.Trim(), _currentUserId);
         else if (_voidMode == "NG")   // [GN-NG-AFTER]
             result = await HandoverSvc.VoidNgReportAsync(_voidingNgId, _voidReason.Trim(), _currentUserId, _myEditGroups);
         else if (_voidMode == "KQ")   // [GC-SUA-TAI-CHO]
@@ -2656,13 +2746,15 @@ else
         _voidingNgId     = 0;   // [GN-NG-AFTER]
         _voidingRepairId = 0; _voidingRepairCheckId = 0;   // [GC-SUA-TAI-CHO]
         _voidingBuId = 0;   // [KHACH-GUI-LAI]
+        _voidingXxnId = 0;   // [XXN-KH]
         await ReloadAfterSaveAsync(async () =>   // [PAGE-ERR2] đã huỷ xong: lỗi tải lại báo ở đầu trang + trong cửa sổ Lịch sử (PageErrorBanner)
         {
             _logItems = await HandoverSvc.GetLogsAsync(_logDetailId);
             _editInfo = await HandoverSvc.GetEditInfoAsync(_logDetailId);   // [N22-SUA]
             _ngLogs   = await HandoverSvc.GetNgReportsAsync(_logDetailId);   // [GN-NG-AFTER]
             _repairLogs = await HandoverSvc.GetRepairsAsync(_logDetailId);   // [GC-SUA-TAI-CHO]
-            _buLogs = await HandoverSvc.GetReplacementsAsync(_logDetailId);   // [KHACH-GUI-LAI]
+            _buLogs = await HandoverSvc.GetReplacementsAsync(_logDetailId);
+            _xxnLogs = await HandoverSvc.GetXxnsAsync(_logDetailId);   // [XXN-KH]   // [KHACH-GUI-LAI]
             RebuildLogOrder();   // [LS-THOIGIAN]
             await ReloadRowAsync(_logDetailId);
         });
@@ -2775,8 +2867,145 @@ else
         }
     }
 
+    // ── [XXN-KH 2026-12-13] Kết quả XXN (nút ở Tồn KCS — mockup Câu hỏi 8) ──
+    bool    _showXxnModal;
+    long?   _xxnCase;
+    string  _xxnKind = "";     // OK | NG
+    string  _xxnSrc = "";      // CHUA | DA (NG)
+    decimal _xxnQty;
+    string  _xxnNotes = "";
+    string  _xxnErr = "";
+    bool    _xxnSaving;
+
+    /// <summary>[XXN-KH] Vụ còn chiếc chờ XXN (cùng sổ máy chủ).</summary>
+    static List<LedgerCase> XxnCases(LedgerRow row) => row.Cases.Values.Where(c => c.Id > 0 && c.ChoXxn > 0).OrderBy(c => c.Id).ToList();
+    /// <summary>[XXN-3A 2026-12-13] Phiếu tự trả (LOIV) sinh cùng lần lưu với Kết quả sửa 3a "Sửa xong — chờ XXN" ở ô Hàng sửa (cùng nhóm, cùng vụ, ≤ 10 s — như sổ gộp
+    ///   [N18-TRAVE]): Lịch sử / thẻ chờ nhận ghi "Sửa xong — chờ XXN, trả nơi báo lỗi" thay "Sửa chưa đạt — trả nơi làm lỗi". Chỉ hiển thị (cần _repairLogs đã nạp).</summary>
+    bool SuaChoTv(string from, long? caseId, DateTime at)
+        => _repairLogs.Any(r => r.Kind == HandoverRepairKind.SuaCho && r.SourceCell == HandoverCell.Sua && r.GroupCode == from && r.NgCaseId == caseId
+                                && r.CreatedAt <= at && (at - r.CreatedAt).TotalSeconds <= 10);
+    const string LblSuaChoTv = "Sửa xong — chờ XXN, trả nơi báo lỗi";
+
+    /// <summary>[XXN-3A] Vụ có chiếc a.1 "sửa xong — chờ XXN" đã về ô Hàng lỗi của nơi báo lỗi <paramref name="g"/>.</summary>
+    static List<LedgerCase> SuaChoCases(LedgerRow row, string g) => row.Cases.Values.Where(c => c.Id > 0 && HandoverForm.SuaChoWait(c, g) > 0).OrderBy(c => c.Id).ToList();
+
+    void OpenXxnModal(LedgerRow row)
+    {
+        _selectedRow = row;
+        var l = XxnCases(row);
+        _xxnCase = l.Count == 1 ? l[0].Id : null;
+        _xxnKind = ""; _xxnSrc = ""; _xxnQty = 0; _xxnNotes = ""; _xxnErr = ""; _xxnSaving = false;
+        _showXxnModal = true;
+    }
+
+    static string XxnBtnClass(bool on, string w, bool danger = false) => "gn-cellbtn text-start " + w + (on ? " on" + (danger ? " border-danger" : "") : "");   // [XXN-KH] luật Razor: không lồng nháy
+    string XxnQtyClass => "form-control form-control-sm" + (_xxnQty > XxnMaxNow ? " border-danger" : "");
+    static string XxnCardClass(HandoverService.HandoverXxnItem x) => "border-bottom p-3" + (x.IsVoided ? " bg-light" : "");
+    static string XxnBadgeClass(HandoverService.HandoverXxnItem x) => "badge " + (x.IsVoided ? "bg-secondary" : x.Kind == HandoverRepairKind.KqNg ? "bg-danger" : "bg-warning text-dark");
+    static string XxnBadgeText(HandoverService.HandoverXxnItem x) => "KCS · XXN KH " + (x.Kind == HandoverRepairKind.KqNg ? "NG" : "OK");
+    void PickXxnCase(long id) { _xxnCase = id; _xxnQty = 0; _xxnErr = ""; }
+    void PickXxnKind(string k) { _xxnKind = k; if (k == HandoverRepairKind.KqOk) _xxnSrc = ""; _xxnQty = XxnMaxNow; _xxnErr = ""; }
+    void PickXxnSrc(string src) { _xxnSrc = src; _xxnQty = XxnMaxNow; _xxnErr = ""; }
+
+    (decimal Max, string Why) XxnCapNow => _selectedRow != null && _xxnCase is long c && _xxnKind != "" && (_xxnKind == HandoverRepairKind.KqOk || _xxnSrc != "")
+        ? HandoverService.XxnCap(_selectedRow, c, _xxnKind, _xxnSrc) : (0m, "");
+    decimal XxnMaxNow => XxnCapNow.Max;
+    bool XxnCanSave => _xxnCase != null && _xxnKind != "" && (_xxnKind == HandoverRepairKind.KqOk || _xxnSrc != "") && _xxnQty > 0 && _xxnQty <= XxnMaxNow;
+
+    string XxnWill => _selectedRow == null || _xxnCase is not long c ? ""
+        : _xxnKind == HandoverRepairKind.KqOk ? $"Sẽ ghi: Kết quả XXN — khách OK {_xxnQty:0.##} cho {NgCaseNo.Format(c)}: khép mã vụ, chiếc là hàng tốt (không đổi số trên bảng)."
+        : _xxnKind == HandoverRepairKind.KqNg ? $"Sẽ ghi: Kết quả XXN — khách NG {_xxnQty:0.##}: chiếc thành hàng lỗi ở ô Hàng lỗi KCS ({NgCaseNo.Format(c)}), lấy từ "
+                                               + (_xxnSrc == HandoverRepairKind.SrcChua ? "Chưa kiểm" : "Đã kiểm xong chưa giao") + ". Sau đó: Giao / xử lý hàng → Hàng lỗi → Trả khách (xin phôi)."
+        : "";
+
+    RenderFragment XxnModalBody() => __builder =>
+    {
+        var row = _selectedRow!;
+        var list = XxnCases(row);
+        var kcs = row.Groups.ContainsKey(HandoverService.XxnGroup) ? row.G(HandoverService.XxnGroup) : null;
+        <div class="fw-semibold small mb-1">Mã vụ chờ XXN</div>
+        @if (list.Count == 0)
+        {
+            <div class="small text-muted mb-2">PO không còn chiếc nào chờ XXN.</div>
+        }
+        <div class="d-flex flex-column gap-1 mb-2">
+            @foreach (var c in list)
+            {
+                var cid = c.Id;
+                <button type="button" class="@XxnBtnClass(_xxnCase == cid, "w-100")" @onclick="() => PickXxnCase(cid)" @key="cid">@($"{c.No} · {c.CatLabel} — chờ XXN {c.ChoXxn:0.##}")</button>
+            }
+        </div>
+        @if (_xxnCase != null)
+        {
+            <div class="fw-semibold small mb-1">Khách trả lời</div>
+            <div class="d-flex gap-2 mb-2">
+                <button type="button" class="@XxnBtnClass(_xxnKind == HandoverRepairKind.KqOk, "flex-fill")" @onclick="() => PickXxnKind(HandoverRepairKind.KqOk)">
+                    <div class="fw-semibold small">OK</div><div class="small text-muted">khép mã vụ, chiếc là hàng tốt (không đổi số)</div>
+                </button>
+                <button type="button" class="@XxnBtnClass(_xxnKind == HandoverRepairKind.KqNg, "flex-fill", true)" @onclick="() => PickXxnKind(HandoverRepairKind.KqNg)">
+                    <div class="fw-semibold small">NG</div><div class="small text-muted">chiếc thành hàng lỗi ở KCS (cùng mã vụ) → trả khách xin phôi</div>
+                </button>
+            </div>
+            @if (_xxnKind == HandoverRepairKind.KqNg)
+            {
+                <div class="fw-semibold small mb-1">Chiếc đang ở đâu</div>
+                <div class="d-flex gap-2 mb-2">
+                    <button type="button" class="@XxnBtnClass(_xxnSrc == HandoverRepairKind.SrcChua, "flex-fill")" @onclick="() => PickXxnSrc(HandoverRepairKind.SrcChua)">
+                        <div class="small">Chưa kiểm <span class="text-muted">— có @((kcs?.ChuaLam ?? 0).ToString("0.##"))</span></div>
+                    </button>
+                    <button type="button" class="@XxnBtnClass(_xxnSrc == HandoverRepairKind.SrcDa, "flex-fill")" @onclick="() => PickXxnSrc(HandoverRepairKind.SrcDa)">
+                        <div class="small">Đã kiểm xong chưa giao <span class="text-muted">— có @((kcs?.ConGiao ?? 0).ToString("0.##"))</span></div>
+                    </button>
+                </div>
+            }
+            @if (_xxnKind != "" && (_xxnKind == HandoverRepairKind.KqOk || _xxnSrc != ""))
+            {
+                <div class="mb-2">
+                    <label class="form-label form-label-sm mb-1">Số lượng <span class="text-muted">(tối đa @XxnMaxNow.ToString("0.##") — @XxnCapNow.Why)</span></label>
+                    <input type="number" class="@XxnQtyClass" min="0" step="1" @bind="_xxnQty" />
+                </div>
+                <div class="mb-2">
+                    <label class="form-label form-label-sm mb-1">Người KCS đánh giá / ghi chú <span class="text-muted">(tuỳ chọn)</span></label>
+                    <input type="text" class="form-control form-control-sm" maxlength="500" @bind="_xxnNotes" />
+                </div>
+                <div class="small text-muted border-top pt-1">@XxnWill</div>
+            }
+        }
+        @if (!string.IsNullOrEmpty(_xxnErr))
+        {
+            <div class="alert alert-danger py-1 px-2 small mt-2 mb-0" style="white-space:pre-line">@_xxnErr</div>
+        }
+    };
+
+    async Task SaveXxnAsync()
+    {
+        if (_xxnSaving || _selectedRow == null || _xxnCase is not long c || !XxnCanSave) return;   // [D10-DBLCLICK]
+        _xxnSaving = true;
+        var id = _selectedRow.KhPlanDetailId;
+        try
+        {
+            var (ok, err) = await HandoverSvc.SaveXxnResultAsync(id, c, _xxnKind, _xxnQty, _xxnKind == HandoverRepairKind.KqNg ? _xxnSrc : null, _xxnNotes, _currentUserId);
+            _xxnSaving = false;
+            if (!ok)
+            {
+                _xxnErr = err;
+                try { await ReloadRowAsync(id); } catch (Exception ex2) { _xxnErr += "\n" + ServerErr(ex2); }
+                return;
+            }
+            CloseModals();
+            await ReloadAfterSaveAsync(() => ReloadRowAsync(id));
+        }
+        catch (Exception ex)   // [PAGE-ERR] lỗi máy chủ lạ
+        {
+            _xxnSaving = false;
+            Db.ChangeTracker.Clear();
+            _xxnErr = ServerErr(ex);
+        }
+    }
+
     void CloseModals()
     {
+        _showXxnModal   = false;   // [XXN-KH]
         _showBuModal    = false;   // [N19-BU-NUT]
         _showFormModal  = false; _showReceiveModal = false;   // [GN-FORM1]
         _showLogModal   = false; _showVoidConfirm  = false;
@@ -2824,10 +3053,16 @@ else
         if (back == null || ActiveRecv(back) <= 0) return "";
         return $"; {HandoverLedgerService.GroupLabel(back.ToGroupCode)} đã nhận lại {ActiveRecv(back):0.##} chiếc ở phiếu trả #{back.HandoverTxId} — lần nhận đó huỷ kèm (cần quyền {HandoverLedgerService.GroupLabel(back.ToGroupCode)})";
     }
-    string VoidTitle => _voidMode switch { "BU" => "Huỷ phiếu khách gửi bù", "RECV" => "Huỷ lần nhận", "CLOSE" => "Huỷ phần chưa nhận", "NG" => "Huỷ báo lỗi", "KQ" => "Huỷ Kết quả sửa", "XN" => "Huỷ KCS xác nhận", _ => "Huỷ phiếu giao" };   // [GN-NG-AFTER] + NG; [GC-SUA-TAI-CHO] + KQ / XN
+    string VoidTitle => _voidMode switch { "XXN" => "Huỷ Kết quả XXN", "BU" => "Huỷ phiếu khách gửi bù", "RECV" => "Huỷ lần nhận", "CLOSE" => "Huỷ phần chưa nhận", "NG" => "Huỷ báo lỗi", "KQ" => "Huỷ Kết quả sửa", "XN" => "Huỷ KCS xác nhận", _ => "Huỷ phiếu giao" };   // [GN-NG-AFTER] + NG; [GC-SUA-TAI-CHO] + KQ / XN
     string VoidNote()
     {
         if (_voidMode is "KQ" or "XN") return RepairVoidNote();   // [GC-SUA-TAI-CHO]
+        if (_voidMode == "XXN")   // [XXN-KH 2026-12-13]
+        {
+            var xx = _xxnLogs.FirstOrDefault(x => x.Id == _voidingXxnId);
+            return xx == null ? "" : $"Huỷ Kết quả XXN #{xx.Id} ({xx.Text}): chiếc về lại \"chờ XXN\"."
+                + (xx.Kind == HandoverRepairKind.KqNg ? " Nếu chiếc đã trả khách / giao đi thì phần mềm chặn — huỷ phiếu đó trước." : "");
+        }
         if (_voidMode == "BU")   // [KHACH-GUI-LAI 2026-11-11]
         {
             var bu = _buLogs.FirstOrDefault(x => x.Id == _voidingBuId);
@@ -3138,6 +3373,7 @@ else
                 _ngLogs   = await HandoverSvc.GetNgReportsAsync(_logDetailId);
                 _repairLogs = await HandoverSvc.GetRepairsAsync(_logDetailId);
                 _buLogs = await HandoverSvc.GetReplacementsAsync(_logDetailId);
+            _xxnLogs = await HandoverSvc.GetXxnsAsync(_logDetailId);   // [XXN-KH]
                 RebuildLogOrder();
                 await ReloadRowAsync(_logDetailId);
             });

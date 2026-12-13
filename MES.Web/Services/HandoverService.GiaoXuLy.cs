@@ -68,6 +68,9 @@ namespace MES.Web.Services
         public string? SuaTo    { get; set; }
         /// <summary>[N23-SUA-CHUADAT] Sửa ở ô Hàng sửa: chiếc sửa chưa đạt tự trả nơi làm lỗi (ô Hàng lỗi). false = như cũ (về ô Hàng lỗi của nhóm sửa).</summary>
         public bool    SuaFailTra { get; set; }
+        /// <summary>[XXN-KH 2026-12-13] Nút "Xin xác nhận KH (XXN)" (Action AXxn): HandoverForm.XxnOk ("1 · OK" — đi như sửa đạt, "Đạt → giao đến" = SuaTo)
+        ///   | HandoverForm.XxnSauB ("3b · XXN sau gia công — không sửa"). "2 · NG" = nút Trả khách (trang gửi Action KHACH). Số lượng = Qty.</summary>
+        public string? XxnOpt   { get; set; }
     }
 
     public partial class HandoverService
@@ -206,6 +209,17 @@ namespace MES.Web.Services
                         case HandoverForm.ASua:
                             if (r.Fail != 0) return (false, "Lấy từ Tồn hàng lỗi: chiếc sửa không đạt vẫn nằm ở Tồn hàng lỗi — chỉ ghi số đạt.");
                             return await RepairGiveInFormAsync(r, g, HandoverCell.Loi, cs, r.Pass, 0, notes, ftx, before);   // [N23-SUA-GIAO]
+                        case HandoverForm.AXxn:   // [XXN-KH 2026-12-13] mục XXN: 1 OK (đi như sửa đạt) / 3b chỉ XXN sau gia công
+                        {
+                            var (eX, kX) = XxnFormKind(r);
+                            if (eX != null) return (false, eX);
+                            if (HandoverRepairKind.IsCho(kX))   // 3b · [XXN-3A] + 3a ở ô Hàng lỗi của mình (a.2: sửa xong, đi tiếp như hàng mới, vụ chờ XXN)
+                            {
+                                if (!string.IsNullOrWhiteSpace(r.SuaTo)) return (false, XxnChoNoGiveMsg);
+                                return await RepairInFormAsync(r, g, HandoverCell.Loi, cs, r.Qty, 0, notes, ftx, kX);
+                            }
+                            return await RepairGiveInFormAsync(r, g, HandoverCell.Loi, cs, r.Qty, 0, notes, ftx, before, kX);
+                        }
                         case HandoverForm.AHuy:
                         case HandoverForm.AKhach:
                         {
@@ -228,6 +242,14 @@ namespace MES.Web.Services
                     }
                     case HandoverForm.ASua:
                         return await RepairGiveInFormAsync(r, g, HandoverCell.Sua, cs, r.Pass, r.Fail, notes, ftx, before);   // [N23-SUA-GIAO][N23-SUA-CHUADAT]
+                    case HandoverForm.AXxn:   // [XXN-KH] hàng bộ phận khác gửi sửa: chỉ 1 OK (đi như sửa đạt — trả nơi gửi / nơi báo lỗi)
+                    {
+                        var (eX, kX) = XxnFormKind(r);
+                        if (eX != null) return (false, eX);
+                        if (kX == HandoverRepairKind.XxnCho) return (false, XxnChoGroupMsg);
+                        if (kX == HandoverRepairKind.SuaCho) return await SuaChoA1Async(r, g, cs, notes, ftx, before);   // [XXN-3A] a.1
+                        return await RepairGiveInFormAsync(r, g, HandoverCell.Sua, cs, r.Qty, 0, notes, ftx, before, kX);
+                    }
                     case HandoverForm.ATraLai:    // chưa sửa được → trả nơi gửi, vào ô Hàng lỗi bên kia (cùng vụ)
                     case HandoverForm.ASuaXong:   // (a) sửa xong trả nơi gửi → ô Hàng lỗi đã xử lý bên kia
                     {
@@ -258,7 +280,17 @@ namespace MES.Web.Services
 
             // ── Hàng lỗi mới phát hiện ──────────────────────────────────────
             if (!pos.Fresh || pos.NgSource == null) return (false, BadAct);
-            if (act is not (HandoverForm.AGiao or HandoverForm.ASua or HandoverForm.AGiu or HandoverForm.AHuy or HandoverForm.AKhach)) return (false, BadAct);
+            if (act is not (HandoverForm.AGiao or HandoverForm.ASua or HandoverForm.AGiu or HandoverForm.AHuy or HandoverForm.AKhach or HandoverForm.AXxn)) return (false, BadAct);   // [XXN-KH] + XXN
+            string? xxnKind = null;
+            if (act == HandoverForm.AXxn)
+            {   // [XXN-KH] kiểm trước khi ghi báo lỗi (lỗi → không ghi gì)
+                var (eX, kX) = XxnFormKind(r);
+                if (eX != null) return (false, eX);
+                if (!string.IsNullOrWhiteSpace(r.SuaTo)) return (false, HandoverRepairKind.IsCho(kX) ? XxnChoNoGiveMsg : SuaToFreshMsg);
+                if (HandoverRepairKind.IsCho(kX) && !XxnChoGroup(g)) return (false, XxnChoGroupMsg);   // [XXN-3A] 3a lỗi mới = a.2 (Gia công / HTSP tự phát hiện, sửa xong đi tiếp)
+                if (pos.LamHoNgW || pos.TaroPhoi) return (false, "Hàng làm hộ bị lỗi / phôi lỗi Taro: không XXN ở đây (trả về theo luật đang có).");
+                xxnKind = kX;
+            }
             decimal n = act == HandoverForm.ASua ? r.Pass + r.Fail : r.Qty;
             if (n <= 0) return (false, act == HandoverForm.ASua ? "Nhập số sửa đạt hoặc không đạt." : "Số lượng phải lớn hơn 0.");
             // [GC-LOI-TRUOC-NCDAU 2026-11-10] dòng không cho tích "Lỗi công đoạn trước" (Gia công, Workflow ON: hàng đã gia công) → chặn trước khi ghi
@@ -306,6 +338,8 @@ namespace MES.Web.Services
                     if (!string.IsNullOrWhiteSpace(r.SuaTo)) return (false, SuaToFreshMsg);   // [N23-SUA-GIAO] (kiểm sau báo lỗi: lỗi → không Commit, không ghi gì)
                     if (r.Pass <= 0) return (true, string.Empty);   // chỉ có chiếc không đạt: vẫn ở Tồn hàng lỗi (= chỉ báo lỗi)
                     return await RepairInFormAsync(r, g, HandoverCell.Loi, vu, r.Pass, 0, notes, ftx);
+                case HandoverForm.AXxn:   // [XXN-KH] báo lỗi + XXN cùng 1 lần lưu (vụ vừa sinh do chính bộ phận mình phát hiện)
+                    return await RepairInFormAsync(r, g, HandoverCell.Loi, vu, n, 0, notes, ftx, xxnKind);
                 default:   // Huỷ / Trả khách
                 {
                     var p = act == HandoverForm.AHuy ? HandoverPurpose.Scrap : HandoverPurpose.CustReturn;
@@ -354,7 +388,8 @@ namespace MES.Web.Services
         public static string? SuaFailReturnGroup(LedgerRow row, long caseKey, string g)
             => row.Cases.TryGetValue(caseKey, out var c) ? HandoverForm.CaseCauseGroup(c, g) ?? HandoverForm.CaseSender(c, g) : null;
 
-        private async Task<(bool Ok, string Error)> RepairGiveInFormAsync(FormGiaoRequest r, string g, string cell, long? cs, decimal pass, decimal fail, string? notes, FormTx ftx, LedgerRow before)
+        private async Task<(bool Ok, string Error)> RepairGiveInFormAsync(FormGiaoRequest r, string g, string cell, long? cs, decimal pass, decimal fail, string? notes, FormTx ftx, LedgerRow before,
+            string? kind = null)   // [XXN-KH] mục XXN chọn 1 "OK": đi như sửa đạt
         {
             var suaTo = string.IsNullOrWhiteSpace(r.SuaTo) ? null : r.SuaTo.Trim();
             if (suaTo != null)
@@ -366,7 +401,7 @@ namespace MES.Web.Services
             if (failTo == g) failTo = null;
             // [N23-SUA-CHUADAT rà độc lập T4] chiếc chưa đạt vẫn ghi vào Kết quả sửa (truy vết: ai sửa, đạt / chưa đạt — như N17) → về ô Hàng lỗi của nhóm sửa, cùng vụ;
             //   rồi phiếu từ ô Hàng lỗi đó trả nơi làm lỗi (ô Hàng lỗi). Trước bản rà: phiếu thẳng từ ô Hàng sửa, Kết quả sửa không ghi số chưa đạt.
-            var (ok, err) = await RepairInFormAsync(r, g, cell, cs, pass, fail, notes, ftx);
+            var (ok, err) = await RepairInFormAsync(r, g, cell, cs, pass, fail, notes, ftx, kind);
             if (!ok) return (false, err);
             if (suaTo != null)
             {
@@ -412,7 +447,8 @@ namespace MES.Web.Services
                && (g != "GC" || string.IsNullOrWhiteSpace(r.NcNext) || r.NcNext.Trim() == HandoverLedgerService.RepTot);   // [rà độc lập L-2] gửi thẳng dấu cũng là @TOT
 
         /// <summary>[GN-FORM1] Kết quả sửa trong form: NC làm tiếp (Gia công) — null = mặc định của vụ, "@NEW" = như hàng mới; máy chủ kiểm luật NC (K2).</summary>
-        private async Task<(bool Ok, string Error)> RepairInFormAsync(FormGiaoRequest r, string g, string cell, long? cs, decimal pass, decimal fail, string? notes, FormTx ftx)
+        private async Task<(bool Ok, string Error)> RepairInFormAsync(FormGiaoRequest r, string g, string cell, long? cs, decimal pass, decimal fail, string? notes, FormTx ftx,
+            string? kind = null)   // [XXN-KH] null = sửa · Xxn / XxnCho
         {
             string? toNc = null;
             if (g == "GC" && pass > 0)
@@ -425,7 +461,37 @@ namespace MES.Web.Services
                 }
                 else toNc = r.NcNext.Trim();
             }
-            return await CreateRepairResultOnceAsync(r.KhPlanDetailId, g, cell, cs, pass, fail, toNc, notes, r.UserId, r.NcReason, ftx);
+            return await CreateRepairResultOnceAsync(r.KhPlanDetailId, g, cell, cs, pass, fail, toNc, notes, r.UserId, r.NcReason, ftx, kind);
+        }
+
+        public const string XxnChoNoGiveMsg = "\"3a / 3b · XXN sau gia công\": chiếc đi tiếp như hàng mới ở bộ phận mình (hoặc phần mềm tự trả nơi báo lỗi) — bỏ ô \"giao đến\".";
+
+        /// <summary>[XXN-3A 2026-12-13] a.1 — bộ phận được gửi sửa (ô Hàng sửa) bấm "3a · Sửa xong — chờ XXN": Kết quả sửa loại SUACHO ghi số sửa xong ở cột
+        ///   "chưa đạt" (chiếc vẫn là hàng lỗi — không tính sửa đạt, cùng mã vụ) rồi phần mềm tự lập phiếu trả NƠI BÁO LỖI, ô chỉ định LOIV "Hàng sửa trả về chưa đạt"
+        ///   (như phiếu tự trả N18; bên nhận vào ô Hàng lỗi, đếm cột riêng) — cùng 1 giao dịch. Nơi báo lỗi XXN từ đó (mục XXN 1 / 2; Gia công / HTSP còn 3b).
+        ///   Nguồn: KHÁCH 13/12 14:36 ("Xem xét kcs báo lỗi, hàng sửa xog r quay về kcs để xxn khách hàng nên vào ô hàng đã sửa chưa đạt"); HÙNG 13/12 14:41.</summary>
+        private async Task<(bool Ok, string Error)> SuaChoA1Async(FormGiaoRequest r, string g, long? cs, string? notes, FormTx ftx, LedgerRow before)
+        {
+            if (!string.IsNullOrWhiteSpace(r.SuaTo)) return (false, XxnChoNoGiveMsg);
+            if (XxnSuaA1Why(before, cs, g) is string why) return (false, "3a · Sửa xong — chờ XXN: " + why + ".");
+            var to = before.Cases[cs!.Value].DetectGroup!;
+            var (ok, err) = await RepairInFormAsync(r, g, HandoverCell.Sua, cs, 0, r.Qty, notes, ftx, HandoverRepairKind.SuaCho);
+            if (!ok) return (false, err);
+            return await IssueWithPurposeOnceAsync(r.KhPlanDetailId, g, to, r.Qty, r.UserId, HandoverPurpose.RepairSend, null, null, notes, null,
+                HandoverCell.Loi, HandoverCell.LoiVe, null, cs, ftx);
+        }
+        /// <summary>[XXN-KH 2026-12-13] Lựa chọn mục XXN trên form → loại Kết quả sửa (lỗi = lời báo). "2 · NG" trang gửi thành nút Trả khách.</summary>
+        static (string? Err, string? Kind) XxnFormKind(FormGiaoRequest r)
+        {
+            if (r.Pass != 0 || r.Fail != 0) return ("Xin xác nhận khách hàng: nhập Số lượng (không có số đạt / chưa đạt).", null);
+            if (r.Qty <= 0) return ("Số lượng phải lớn hơn 0.", null);
+            return r.XxnOpt switch
+            {
+                HandoverForm.XxnOk   => (null, HandoverRepairKind.Xxn),
+                HandoverForm.XxnSauB => (null, HandoverRepairKind.XxnCho),
+                HandoverForm.XxnSauA => (null, HandoverRepairKind.SuaCho),   // [XXN-3A 2026-12-13] khách 13/12 14:36
+                _ => ("Chọn kết quả xin xác nhận khách hàng (1 · OK / 3a · Sửa xong rồi XXN / 3b · XXN sau gia công; 2 · NG gửi bằng nút Trả khách).", null),
+            };
         }
     }
 }

@@ -145,14 +145,14 @@ async def main():
             await click(m, pg, "Hàng lỗi"); await click(m, pg, "Đang giữ ở ô Hàng sửa"); await pick_case(m, pg)
             bt0 = await btn_texts(m)
             # [N23-FORM6 25/11] đáp án đổi: form 6 nút giống nhau cả Workflow OFF — không còn "Sửa xong, trả nơi gửi" (thay bằng Sửa + "Sửa đạt → giao đến")
-            ok(not any("Sửa xong, trả nơi gửi" in x for x in bt0) and "Sửa tại bộ phận mình / XXN KH" in bt0, "Y30 Workflow OFF: 6 nút, không còn 'Sửa xong, trả nơi gửi'", bt0)
+            ok(not any("Sửa xong, trả nơi gửi" in x for x in bt0) and "Sửa tại bộ phận mình" in bt0, "Y30 Workflow OFF: 6 nút, không còn 'Sửa xong, trả nơi gửi'", bt0)
             await close_modal(pg)
             post("/harness/g16-wf?po=PO-G16&on=1")
             await pg.reload(); await pg.wait_for_timeout(4000)
             m = await open_form(pg, "PO-G16", "HTSP")
             await click(m, pg, "Hàng lỗi"); await click(m, pg, "Đang giữ ở ô Hàng sửa"); await pick_case(m, pg)
             bt = await btn_texts(m)
-            ok(not any("Sửa xong, trả nơi gửi" in x or "Trả lại nơi gửi" in x for x in bt) and "Sửa tại bộ phận mình / XXN KH" in bt,
+            ok(not any("Sửa xong, trả nơi gửi" in x or "Trả lại nơi gửi" in x for x in bt) and "Sửa tại bộ phận mình" in bt,
                "Y31 [N23-FORM6] 6 nút: có Sửa tại bộ phận mình, KHÔNG có 'Sửa xong, trả nơi gửi' / 'Trả lại nơi gửi'", bt)
             await click(m, pg, "Sửa tại bộ phận mình")
             await qty(m, pg, 2)

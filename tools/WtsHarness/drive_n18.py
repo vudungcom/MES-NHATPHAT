@@ -14,7 +14,7 @@ import sys, asyncio, json, re, urllib.request
 from playwright.async_api import async_playwright
 PORT = sys.argv[1]; OUT = sys.argv[2]
 BASE = f"http://127.0.0.1:{PORT}"
-SIX = ["Sửa tại bộ phận mình / XXN KH", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
+SIX = ["Sửa tại bộ phận mình", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
 fails = 0
 def get(path): return json.loads(urllib.request.urlopen(BASE + path).read().decode())
 def post(path): return json.loads(urllib.request.urlopen(urllib.request.Request(BASE + path, data=b"", method="POST")).read().decode())

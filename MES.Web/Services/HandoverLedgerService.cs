@@ -604,7 +604,8 @@ namespace MES.Web.Services
     }
 
     /// <summary>
-    /// [VULOI 2026-10-28] Sổ của 1 vụ lỗi (1 lần phát sinh lỗi). Cân: Sinh ra = Đang giữ + Đang chuyển + Đã xử lý + Huỷ + Trả khách.
+    /// [VULOI 2026-10-28] Sổ của 1 vụ lỗi (1 lần phát sinh lỗi). Cân: Sinh ra = Đang giữ + Đang chuyển + Đã xử lý + Huỷ + Trả khách
+    ///   (+ Bù vào vế trái [N19-BU-VU]; + Chờ XXN vế phải [XXN-KH 2026-12-13]).
     /// Không lưu DB — Compute tính lại từ chứng từ mỗi lần.
     /// </summary>
     public class LedgerCase
@@ -646,6 +647,19 @@ namespace MES.Web.Services
         public Dictionary<string, decimal> DaXuLy { get; set; } = new();
         public decimal Huy       { get; set; }
         public decimal TraKhach  { get; set; }
+        /// <summary>[XXN-KH 2026-12-13] Chờ XXN: chiếc của vụ đi tiếp như hàng mới (mục XXN chọn 3b — Kết quả sửa loại XXNCHO), chưa có Kết quả XXN của KCS.
+        ///   Vào cân vụ như 1 khoản riêng (không tính Đã xử lý tới khi KCS bấm OK; NG → về ô Hàng lỗi của KCS, cùng vụ).
+        ///   Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09 Câu hỏi 8 (8.3 A, 8.4 A).</summary>
+        public decimal ChoXxn    { get; set; }
+        /// <summary>[XXN-KH] Kết quả XXN của KCS đã bấm (OK / NG) — chỉ để hiện.</summary>
+        public decimal XxnOk     { get; set; }
+        public decimal XxnNg     { get; set; }
+        /// <summary>[XXN-3A 2026-12-13] Số chiếc a.1 "Sửa xong — chờ XXN" (bộ phận được gửi sửa ghi ở ô Hàng sửa, phần mềm tự trả nơi báo lỗi) — chỉ để hiện
+        ///   nhãn "sửa xong, chờ XXN" ở nơi báo lỗi (chiếc vẫn ở ô Hàng lỗi, đếm cột Hàng sửa trả về chưa đạt). Không vào cân vụ.</summary>
+        public decimal SuaChoA1  { get; set; }
+        /// <summary>[XXN-KH rà độc lập T2] Chờ XXN thấp nhất theo THỨ TỰ THỜI GIAN chứng từ (như MinHeld): Kết quả XXN không được lấy chiếc 3b lập SAU nó.</summary>
+        public decimal MinChoXxn { get; set; }
+        internal List<(DateTime At, int Ord, decimal Q)> XxnMoves { get; } = new();
         /// <summary>[KHACH-GUI-LAI 2026-11-11] Phôi khách đã gửi bù cho vụ này (chưa huỷ). Phôi bù là phôi mới vào Kho, KHÔNG thuộc cân vụ (Lech).
         ///   Trần (cả Workflow OFF): đã bù ≤ trả khách + huỷ của vụ — xem HandoverLedgerService.BuCap. Nguồn: KHÁCH 10/11 1b A; HÙNG 11/11 14:39.</summary>
         public decimal DaBu      { get; set; }
@@ -686,8 +700,8 @@ namespace MES.Web.Services
         public decimal HeldTotal => Held.Values.Sum();
         public decimal DaXuLyTotal => DaXuLy.Values.Sum();
         /// <summary>Phải luôn = 0 (cân vụ).</summary>
-        public decimal Lech => SinhRa + BuVao - HeldTotal - Transit - DaXuLyTotal - Huy - TraKhach;   // [N19-BU-VU] + Bù vào (phôi bù giao Gia công theo vụ)
-        public bool IsEmpty => SinhRa == 0 && Hops.Count == 0 && Held.Values.All(v => v == 0) && Transit == 0 && DaBu == 0 && BuVao == 0;   // [KHACH-GUI-LAI] vụ có phiếu bù giữ lại · [N19-BU-VU]
+        public decimal Lech => SinhRa + BuVao - HeldTotal - Transit - ChoXxn - DaXuLyTotal - Huy - TraKhach;   // [N19-BU-VU] + Bù vào (phôi bù giao Gia công theo vụ) · [XXN-KH] − chờ XXN
+        public bool IsEmpty => SinhRa == 0 && Hops.Count == 0 && Held.Values.All(v => v == 0) && Transit == 0 && DaBu == 0 && BuVao == 0 && ChoXxn == 0;   // [XXN-KH]   // [KHACH-GUI-LAI] vụ có phiếu bù giữ lại · [N19-BU-VU]
     }
 
     public class LedgerStepRow
@@ -737,6 +751,8 @@ namespace MES.Web.Services
         public List<InNgRep> NgReps { get; set; } = new();
         /// <summary>[GC-SUA-TAI-CHO] Kết quả sửa (chưa huỷ) + các lần KCS xác nhận (chưa huỷ).</summary>
         public List<InRepair> Repairs { get; set; } = new();
+        /// <summary>[XXN-KH 2026-12-13] KCS kết thúc XXN (bảng HandoverXxn, chưa huỷ) — Kind OK / NG (CHO chưa ghi).</summary>
+        public List<InXxn> Xxns { get; set; } = new();
         /// <summary>[VULOI] Nhãn vụ lỗi của PO (loại lỗi, nơi phát hiện…) — chỉ để hiện, không góp vào số.</summary>
         public Dictionary<long, InCase> CaseInfo { get; set; } = new();
         /// <summary>[TARO-3T-GOP 2026-11-06] Khai báo mã gộp Taro chụp vào PO (KhPlanRouteSnapshotWtsGops): mã gộp → mã thành phần.</summary>
@@ -765,6 +781,10 @@ namespace MES.Web.Services
     /// <summary>[KHACH-GUI-LAI 2026-11-11] 1 lần khách gửi bù (HandoverReplacements): giờ máy chủ, lần lỗi được bù, số, người Kho nhận.</summary>
     public record InBu(long Id, DateTime At, long NgCaseId, decimal Qty, string? Who, string? Notes);
 
+    /// <summary>[XXN-KH 2026-12-13] 1 lần KCS bấm Kết quả XXN (bảng HandoverXxn): Kind OK = khép mã vụ (không đổi số) · NG = chiếc chờ XXN thành hàng lỗi
+    ///   ở ô Hàng lỗi của Group (KCS), cùng mã vụ, lấy từ Source CHUA (chưa kiểm) / DA (đã kiểm xong chưa giao). Giờ máy chủ.</summary>
+    public record InXxn(long Id, DateTime At, long NgCaseId, string Group, string Kind, decimal Qty, string? Source, string? Who, string? Notes);
+
     /// <summary>[GC-SUA-TAI-CHO 2026-11-04] 1 lần KCS xác nhận hàng sửa: Ok = đạt → ô Hàng lỗi đã xử lý nhóm sửa; Ng = KCS loại → ô Hàng lỗi nhóm sửa (cùng vụ).</summary>
     public record InRepairCheck(long Id, DateTime At, decimal Ok, decimal Ng, string? Who,
                                 bool Auto = false);   // [N17-KCS-BO 2026-11-23] dòng tự xác nhận lúc ghi Kết quả sửa (sửa đạt không cần KCS) — số y như KCS xác nhận đạt, chỉ khác chữ
@@ -785,6 +805,8 @@ namespace MES.Web.Services
         public string? ToNC     { get; set; }
         public string? Who      { get; set; }
         public string? Notes    { get; set; }
+        /// <summary>[XXN-KH 2026-12-13] Loại lần bấm (HandoverRepairKind): null = sửa thường · XXN = XXN KH OK · XXNCHO = chỉ XXN sau gia công (đạt vào "chờ XXN" của vụ).</summary>
+        public string? Kind     { get; set; }
         public List<InRepairCheck> Checks { get; set; } = new();
         /// <summary>[N17-KCS-BO 2026-11-23] Chứng từ mới: phần đạt tự tính lúc ghi (không qua KCS).</summary>
         public bool    AutoOk   => Checks.Any(c => c.Auto);
@@ -1052,7 +1074,7 @@ namespace MES.Web.Services
                 .Where(x => ids.Contains(x.KhPlanDetailId) && !x.IsVoided)
                 .Select(x => new
                 {
-                    x.HandoverRepairResultId, x.KhPlanDetailId, x.CreatedAt, x.GroupCode, x.SourceCell, x.NgCaseId, x.QtyPass, x.QtyFail, x.ToNC, x.Notes,
+                    x.HandoverRepairResultId, x.KhPlanDetailId, x.CreatedAt, x.GroupCode, x.SourceCell, x.NgCaseId, x.QtyPass, x.QtyFail, x.ToNC, x.Notes, x.Kind,   // [XXN-KH] + loại
                     x.CreatedBy,   // [N17-KCS-BO] nhận ra dòng tự xác nhận
                     Who = x.CreatedByUser != null ? (x.CreatedByUser.FullName ?? x.CreatedByUser.Username) : null
                 })
@@ -1068,6 +1090,16 @@ namespace MES.Web.Services
                     })
                     .AsNoTracking().ToListAsync()
                 : new();
+
+            // [XXN-KH 2026-12-13] KCS kết thúc XXN (chưa huỷ)
+            var xxns = await _db.HandoverXxns
+                .Where(x => ids.Contains(x.KhPlanDetailId) && !x.IsVoided)
+                .Select(x => new
+                {
+                    x.HandoverXxnId, x.KhPlanDetailId, x.CreatedAt, x.NgCaseId, x.GroupCode, x.Kind, x.Qty, x.SourceCell, x.Notes,
+                    Who = x.CreatedByUser != null ? (x.CreatedByUser.FullName ?? x.CreatedByUser.Username) : null
+                })
+                .AsNoTracking().ToListAsync();
 
             // [VULOI 2026-10-28] Nhãn vụ lỗi (loại lỗi, nơi phát hiện) — chỉ để hiện, số của vụ tính từ chứng từ ở Compute
             var ngCases = await _db.NgCases.Where(x => ids.Contains(x.KhPlanDetailId))
@@ -1163,11 +1195,13 @@ namespace MES.Web.Services
                     Repairs = reps.Where(x => x.KhPlanDetailId == id).Select(x => new InRepair   // [GC-SUA-TAI-CHO]
                     {
                         Id = x.HandoverRepairResultId, At = x.CreatedAt, Group = x.GroupCode, Cell = x.SourceCell, NgCaseId = x.NgCaseId,
-                        Pass = x.QtyPass, Fail = x.QtyFail, ToNC = x.ToNC, Who = x.Who, Notes = x.Notes,
+                        Pass = x.QtyPass, Fail = x.QtyFail, ToNC = x.ToNC, Who = x.Who, Notes = x.Notes, Kind = x.Kind,   // [XXN-KH] + loại
                         Checks = repChecks.Where(c => c.HandoverRepairResultId == x.HandoverRepairResultId)
                                           .Select(c => new InRepairCheck(c.HandoverRepairCheckId, c.CheckedAt, c.QtyOk, c.QtyNg, c.Who,
                                                                          HandoverService.IsAutoCheck(c.CheckedBy, x.CreatedBy, c.Notes))).ToList()   // [N17-KCS-BO]
                     }).ToList(),
+                    Xxns = xxns.Where(x => x.KhPlanDetailId == id).Select(x => new InXxn(x.HandoverXxnId, x.CreatedAt, x.NgCaseId, x.GroupCode, x.Kind, x.Qty,
+                        x.SourceCell, x.Who, x.Notes)).OrderBy(x => x.At).ThenBy(x => x.Id).ToList(),   // [XXN-KH]
                     CaseInfo = ngCases.Where(x => x.KhPlanDetailId == id).ToDictionary(x => x.NgCaseId, x =>   // [VULOI]
                     {
                         var cat = ngCats.FirstOrDefault(k => k.NgCategoryId == x.NgCategoryId);
@@ -1251,7 +1285,7 @@ namespace MES.Web.Services
             if (IsKhoTaro(t, purpose)) return KhoTaroLabel;   // [KHO-TARO-THANG]
             if (purpose is HandoverPurpose.HelpSend or HandoverPurpose.HelpReturn || HandoverPurpose.IsOut(purpose)) return HandoverPurpose.Label(purpose);
             var from = HandoverCell.IssueCellOf(purpose, t.FromCell);
-            if (HandoverCell.IsTraVe(t.ToCell)) return "Sửa chưa đạt — phần mềm tự trả → ô Hàng lỗi (Hàng sửa trả về chưa đạt)";   // [N18-TRAVE]
+            if (HandoverCell.IsTraVe(t.ToCell)) return "Sửa chưa đạt (hoặc sửa xong — chờ XXN) — phần mềm tự trả → ô Hàng lỗi (Hàng sửa trả về chưa đạt)";   // [N18-TRAVE] · [XXN-3A] chữ
             if (HandoverCell.IsBuVu(t.ToCell) && t.NgCaseId is long bv)   // [N19-BU-VU] mockup TH1b bước 3 "mang mã vụ VL…"
                 return $"Phôi khách gửi bù theo mã vụ {NgCaseNo.Format(bv)} → ô Hàng lỗi đã xử lý (làm từ NC đầu)";
             return $"{HandoverCell.Label(from)}{(purpose == HandoverPurpose.NgReturn ? " ☑ công đoạn trước" : "")} → ô {HandoverCell.Label(DesigCellOf(t, purpose))}";
@@ -1479,6 +1513,7 @@ namespace MES.Web.Services
                 Phoi = i.Phoi, GcSteps = i.GcSteps, CodeSteps = i.CodeSteps, CaseInfo = i.CaseInfo, TaroGops = i.TaroGops,   // [TARO-3T-GOP]
                 Bu = i.Bu.Where(b => b.At < cut).ToList(),   // [KHACH-GUI-LAI 2026-11-11] phôi bù có giờ máy chủ: chỉ tính phiếu bù lưu trước mốc
                 Txs = txs, Wts = wts, NgReps = i.NgReps.Where(b => b.At < cut).ToList(), Repairs = reps,
+                Xxns = i.Xxns.Where(x => x.At < cut).ToList(),   // [XXN-KH] giờ máy chủ: chỉ tính lần bấm trước mốc
             };
         }
 
@@ -2144,7 +2179,7 @@ namespace MES.Web.Services
                         // [N18-TRAVE 2026-11-25] Phiếu tự trả chiếc "Sửa chưa đạt" (Cách Y): chiếc vừa vào ô Hàng lỗi của nhóm sửa nhờ Kết quả sửa (cùng 1 lần lưu) rời ngay —
                         //   không tính Nhận · Hàng lỗi (Kết quả sửa) lẫn Giao · Hàng lỗi (phiếu) của nhóm sửa: nhóm sửa chỉ còn Nhận / Giao · Hàng sửa (mockup TH6, TH7).
                         //   Trừ "nlTv" khỏi Nhận · Hàng lỗi thay cho cộng Giao · Hàng lỗi → Tồn, Tồn hàng lỗi, cân PO không đổi. Nguồn: KHÁCH 23/11 (TH7 "không nằm lại HTSP", Cách Y); HÙNG 23/11 16:24.
-                        else if (HandoverCell.IsTraVe(t.ToCell)) Add(t.From, "nlTv", "Sửa chưa đạt — phần mềm tự trả nơi làm lỗi (không giữ ô Hàng lỗi)", giao, txDoc);
+                        else if (HandoverCell.IsTraVe(t.ToCell)) Add(t.From, "nlTv", "Sửa chưa đạt / sửa xong chờ XXN — phần mềm tự trả (không giữ ô Hàng lỗi)", giao, txDoc);   // [XXN-3A] chữ
                         else if (desig == HandoverCell.Sua) Add(t.From, "glGui", "Giao Hàng lỗi (gửi sửa)", giao, txDoc);
                         else if (desig == HandoverCell.Loi) Add(t.From, "glChuyen", "Giao Hàng lỗi (chuyển sang ô Hàng lỗi nhóm khác)", giao, txDoc);   // [GN-CELL2]
                         else Add(t.From, "glTu", "Giao Hàng lỗi (tự sửa xong, trả nơi phát hiện)", giao, txDoc);
@@ -2483,7 +2518,8 @@ namespace MES.Web.Services
                     CHold(csR, g, HandoverCell.Loi, -rp.Pass, rp.At);
                 }
                 csR.Transit += rp.Pass;
-                CHop(csR, "SUA", g, null, rp.Cell, rp.Pass + rp.Fail, $"Kết quả sửa #{rp.Id}", rp.Id, rp.At);
+                if (rp.Kind == HandoverRepairKind.SuaCho && rp.Cell == HandoverCell.Sua) csR.SuaChoA1 += rp.Fail;   // [XXN-3A] chỉ để hiện nhãn
+                CHop(csR, "SUA", g, null, rp.Cell, rp.Pass + rp.Fail, $"Kết quả sửa #{rp.Id}" + (HandoverRepairKind.IsXxn(rp.Kind) ? " · XXN KH" : ""), rp.Id, rp.At);   // [XXN-KH] chữ
                 // [SUA-XL-GIU][SUA-OK-NC] Kết quả sửa có dấu (chứng từ từ 10/11): đích của hàng đạt khi KCS xác nhận
                 var rdest = RepairDest(inp, rp);
                 string? okNc = null;   // Gia công: NC tính là đã xong (vào NC + OK NC, không WTS)
@@ -2525,7 +2561,8 @@ namespace MES.Web.Services
                                 Add(g, "nxDa", "Hàng đã sửa đạt — tính là đã làm (không WTS)", c.Ok, XD());   // [N17-KCS-BO] chữ
                             else if (g == "GC" && !string.IsNullOrEmpty(rp.ToNC) && !IsRepMark(rp.ToNC))
                                 Add("GC", "in:" + rp.ToNC, "Nhận vào NC " + rp.ToNC, c.Ok, XD());
-                            CAdd(csR.DaXuLy, g, c.Ok);
+                            if (HandoverRepairKind.IsCho(rp.Kind)) { csR.ChoXxn += c.Ok; csR.XxnMoves.Add((c.At, 0, c.Ok)); }   // [XXN-KH] chỉ XXN sau gia công: chiếc đi tiếp như hàng mới, vụ chờ KCS kết thúc XXN · [XXN-3A] + 3a ở ô Hàng lỗi (a.2)
+                            else CAdd(csR.DaXuLy, g, c.Ok);
                             if (rp.Cell == HandoverCell.Loi) csR.TuXuLy.Add(g);   // nhóm tự xử lý hàng lỗi của mình — chỉ khi KCS đã xác nhận đạt (rà độc lập T2)
                         }
                     }
@@ -2535,7 +2572,8 @@ namespace MES.Web.Services
                         CHold(csR, g, HandoverCell.Loi, c.Ng, c.At); CAdd(csR.NhanLoi, g, c.Ng);
                     }
                     csR.Transit -= c.Ok + c.Ng;
-                    if (c.Auto) CHop(csR, "XN", g, null, HandoverCell.Xl, c.Ok + c.Ng, $"Sửa đạt (không cần KCS — N17) · Kết quả sửa #{rp.Id}", c.Id, c.At);   // [N17-KCS-BO]
+                    if (c.Auto) CHop(csR, "XN", g, null, HandoverCell.Xl, c.Ok + c.Ng, HandoverRepairKind.IsXxn(rp.Kind) ? $"{RepKindText(rp.Kind)} · Kết quả sửa #{rp.Id}"   // [XXN-KH]
+                                                                                          : $"Sửa đạt (không cần KCS — N17) · Kết quả sửa #{rp.Id}", c.Id, c.At);   // [N17-KCS-BO]
                     else CHop(csR, "XN", g, "KCS", HandoverCell.Xl, c.Ok + c.Ng, $"KCS xác nhận #{c.Id}", c.Id, c.At);
                 }
                 // [TH23-KN 2026-12-11] CHỈ HIỂN THỊ — chiếc lỗi lúc nhận (bên nhận không nhận) được sửa đạt, hàng đạt về hàng tốt (đích "" — Kho: phôi còn;
@@ -2579,6 +2617,41 @@ namespace MES.Web.Services
                     }
                 }
                 Add(g, "ckcs", "Chờ KCS xác nhận hàng sửa", rp.Waiting, RD());
+            }
+
+            // ── [XXN-KH 2026-12-13] KCS kết thúc XXN khách hàng cho chiếc "chờ XXN" (bảng HandoverXxn) ──
+            //   OK = khách nhận: chờ XXN → Đã xử lý của vụ (theo nhóm bấm), không đổi số hàng (chiếc đã đi như hàng mới).
+            //   NG = khách không nhận: chiếc thành hàng lỗi ở ô Hàng lỗi của nhóm bấm (KCS), cùng vụ — lấy từ Chưa kiểm ("xngChua") / Đã kiểm xong
+            //        chưa giao ("xngDa") của nhóm đó, rồi KCS Trả khách xin phôi bằng phiếu Trả khách đã có. Vụ KHÔNG sinh thêm (không tính Sinh ra).
+            //   Kind CHO (nhánh a.1 — chờ khách tích lại 8.1) chưa ghi: bỏ qua. Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09 Câu hỏi 8 (8.3 A, 8.4 A).
+            foreach (var xx in inp.Xxns.OrderBy(x => x.At).ThenBy(x => x.Id))
+            {
+                if (xx.Qty == 0 || !row.Groups.ContainsKey(xx.Group)) continue;
+                var csX = Cs(xx.NgCaseId);
+                var xText = XxnText(xx);
+                if (xx.Kind == HandoverRepairKind.KqOk)
+                {
+                    csX.ChoXxn -= xx.Qty; csX.XxnOk += xx.Qty; csX.XxnMoves.Add((xx.At, 1, -xx.Qty));
+                    CAdd(csX.DaXuLy, xx.Group, xx.Qty);
+                    CHop(csX, "XXN", xx.Group, null, null, xx.Qty, xText, xx.Id, xx.At);
+                }
+                else if (xx.Kind == HandoverRepairKind.KqNg)
+                {
+                    var xd = new LedgerDoc { Kind = "XXN", RefId = xx.Id, At = xx.At, Text = xText };
+                    csX.ChoXxn -= xx.Qty; csX.XxnNg += xx.Qty; csX.XxnMoves.Add((xx.At, 1, -xx.Qty));
+                    CHold(csX, xx.Group, HandoverCell.Loi, xx.Qty, xx.At); CAdd(csX.NhanLoi, xx.Group, xx.Qty);
+                    CHop(csX, "XXN", xx.Group, null, HandoverCell.Loi, xx.Qty, xText, xx.Id, xx.At);
+                    Add(xx.Group, "xng", "Kết quả XXN NG — chiếc chờ XXN thành hàng lỗi", xx.Qty, xd);
+                    Add(xx.Group, xx.Source == HandoverRepairKind.SrcChua ? "xngChua" : "xngDa",
+                        xx.Source == HandoverRepairKind.SrcChua ? "Kết quả XXN NG (lấy từ hàng chưa kiểm)" : "Kết quả XXN NG (lấy từ hàng đã kiểm xong chưa giao)", xx.Qty,
+                        new LedgerDoc { Kind = "XXN", RefId = xx.Id, At = xx.At, Text = xText });
+                }
+            }
+            foreach (var csM in row.Cases.Values.Where(c => c.XxnMoves.Count > 0))   // [XXN-KH rà độc lập T2] chờ XXN theo thời gian (cùng giờ: chiếc vào trước)
+            {
+                decimal run = 0, low = 0;
+                foreach (var mv in csM.XxnMoves.OrderBy(m => m.At).ThenBy(m => m.Ord)) { run += mv.Q; low = Math.Min(low, run); }
+                csM.MinChoXxn = low;
             }
 
             // ── [XL-TU-SUA-HIEN 2026-12-11] Phiếu giao từ ô Tồn hàng lỗi đã xử lý: phần nào là hàng chính nhóm đó sửa đạt (FIFO theo vụ, cùng giờ: vào giữ trước, giao sau).
@@ -2695,11 +2768,11 @@ namespace MES.Web.Services
                 ListExplain("NhanLoi",   "Nhận · Hàng lỗi",          ("nl", "Hàng lỗi bị trả về (lỗi do mình / phôi lỗi)"));
                 if (V("nlTv") != 0 && G.Explains.TryGetValue("NhanLoi", out var nlE))
                 {   // [N18-TRAVE] bên sửa: phần "Sửa chưa đạt" đã tự trả nơi làm lỗi không nằm lại ô Hàng lỗi của mình
-                    nlE.Terms.Add(Tm("nlTv", "Sửa chưa đạt — đã tự trả nơi làm lỗi", -1));
-                    nlE.Formula += " − Sửa chưa đạt đã tự trả nơi làm lỗi";
+                    nlE.Terms.Add(Tm("nlTv", "Sửa chưa đạt / sửa xong chờ XXN — đã tự trả", -1));   // [XXN-3A] chữ
+                    nlE.Formula += " − Sửa chưa đạt / sửa xong chờ XXN đã tự trả";
                     nlE.Result = nlE.Terms.Sum(x => x.Sign * x.Value);
                 }
-                ListExplain("NhanLoiVe", "Nhận · Hàng sửa trả về chưa đạt", ("nlv", "Chiếc lỗi cũ quay về sau khi bên sửa ghi Sửa chưa đạt (không tính lỗi mới)"));   // [N18-TRAVE]
+                ListExplain("NhanLoiVe", "Nhận · Hàng sửa trả về chưa đạt", ("nlv", "Chiếc lỗi cũ quay về sau khi bên sửa ghi Sửa chưa đạt (về nơi làm lỗi) hoặc Sửa xong — chờ XXN (về nơi báo lỗi) — không tính lỗi mới"));   // [N18-TRAVE] · [XXN-3A]
                 ListExplain("NhanSua",   "Nhận · Hàng sửa",          ("ns", "Hàng nhóm khác gửi nhờ sửa"));
                 if (code == "KHO") ListExplain("NhanLoiXl", "Nhận · Hàng lỗi đã xử lý", ("nx", "Phôi đã sửa trả về"), ("nbu", "Khách gửi bù (phôi bù cho hàng lỗi đã trả khách / huỷ)"));   // [KHACH-GUI-LAI]
                 else
@@ -2854,7 +2927,7 @@ namespace MES.Web.Services
                     var l = new LedgerExplain { Title = "Kho · Tồn hàng lỗi", Formula = "Nhận Hàng lỗi + Nhận Hàng sửa trả về chưa đạt + Báo phôi lỗi − Gửi đi nhờ sửa − Tự sửa trả − Chuyển hàng lỗi − Huỷ − Trả khách", Rule = "L5, N9", Result = G.LoiGiu,
                         Note = "Phôi lỗi bị trả về Kho (Excel TH1 B1) hoặc Kho tự báo phôi lỗi phát hiện sau khi nhận, chờ Kho gửi nhờ sửa (TH1 B2), chuyển, huỷ hoặc trả khách." };
                     l.Terms.Add(Tm("nl", "Nhận Hàng lỗi", 1));
-                    l.Terms.Add(Tm("nlTv", "Sửa chưa đạt — đã tự trả nơi làm lỗi", -1)); l.Terms.Add(Tm("nlv", "Nhận Hàng sửa trả về chưa đạt", 1));   // [N18-TRAVE]
+                    l.Terms.Add(Tm("nlTv", "Sửa chưa đạt / sửa xong chờ XXN — đã tự trả", -1)); l.Terms.Add(Tm("nlv", "Nhận Hàng sửa trả về chưa đạt", 1));   // [N18-TRAVE]
                     l.Terms.Add(Tm("bl", "Báo phôi lỗi (phát hiện sau khi nhận)", 1));   // [GN-NG-AFTER]
                     l.Terms.Add(Tm("glGui", "Gửi đi nhờ sửa", -1)); l.Terms.Add(Tm("glTu", "Tự sửa trả", -1)); l.Terms.Add(Tm("glChuyen", "Chuyển hàng lỗi", -1)); // [GN-CELL2]
                     l.Terms.Add(Tm("glHuy", "Huỷ hàng lỗi", -1)); l.Terms.Add(Tm("glKhach", "Trả khách hàng lỗi", -1)); // [GN-NG-OUT]
@@ -2877,10 +2950,11 @@ namespace MES.Web.Services
 
                     // Chưa làm = Nhận mới + Nhận lỗi đã XL + Làm hộ trả về − Đã làm − NG làm hỏng − Trả lỗi − Gửi làm hộ
                     G.ChuaLam = G.NhanMoi + G.NhanLoiXl + V("nhRet") - G.DaLam - G.NgCuoi - V("glTra") - V("ghSend") - V("blChua") - V("blChuaW") /* [N21-NGW] báo lỗi dư */   // [GN-NG-AFTER] − báo lỗi lấy từ hàng chưa làm
+                              - V("xngChua")   // [XXN-KH] Kết quả XXN NG lấy từ hàng chưa kiểm
                               - V("nxGiu");   // [SUA-XL-GIU] hàng đã sửa giữ ở Tồn hàng lỗi đã xử lý: không vào Chưa làm
-                    G.ConGiao = G.DaLam - G.GiaoMoi - V("blDa") - V("blDaW") /* [N21-NGW] báo lỗi dư */;   // [GN-NG-AFTER] − báo lỗi lấy từ hàng đã làm chưa giao
+                    G.ConGiao = G.DaLam - G.GiaoMoi - V("blDa") - V("blDaW") /* [N21-NGW] báo lỗi dư */ - V("xngDa") /* [XXN-KH] */;   // [GN-NG-AFTER] − báo lỗi lấy từ hàng đã làm chưa giao
                     // [GN-CELL] Tách 2 ô đang giữ theo Excel: Hàng lỗi (của mình: bị trả về + NG làm hỏng) / Hàng sửa (nhóm khác gửi nhờ)
-                    G.LoiGiu  = G.NhanLoi + G.NhanLoiVe /* [N18-TRAVE] */ + V("ngc") /* [N21-NGW] chỉ NG WTS có vụ (dòng trước N21); NG chưa báo không vào đây */ + V("bl") - V("glGui") - V("glTu") - V("glChuyen") - V("glHuy") - V("glKhach"); // [GN-NG-OUT] [GN-CELL2] + chuyển hàng lỗi; [GN-NG-AFTER] + báo lỗi sau khi nhận
+                    G.LoiGiu  = G.NhanLoi + G.NhanLoiVe /* [N18-TRAVE] */ + V("ngc") /* [N21-NGW] chỉ NG WTS có vụ (dòng trước N21); NG chưa báo không vào đây */ + V("bl") + V("xng") /* [XXN-KH] */ - V("glGui") - V("glTu") - V("glChuyen") - V("glHuy") - V("glKhach"); // [GN-NG-OUT] [GN-CELL2] + chuyển hàng lỗi; [GN-NG-AFTER] + báo lỗi sau khi nhận
                     G.SuaGiu  = G.NhanSua - G.GiaoSua - V("glSuaNg");
                     G.LamHoGiu = V("nhSend") - V("ghRet") - V("glLamHo") - V("glLhKho");   // [KTT-PHOILOI] − phôi lỗi Taro trả thẳng Kho
 
@@ -2901,6 +2975,7 @@ namespace MES.Web.Services
                     e.Terms.Add(Tm("ghSend", "Giao theo NC", -1));
                     e.Terms.Add(Tm("blChua", "Báo hàng lỗi (phát hiện sau khi nhận)", -1));   // [GN-NG-AFTER]
                     e.Terms.Add(Tm("blChuaW", "Báo lỗi dư từ NG ở WTS (chiếc đã làm xong NC, chưa làm NC sau)", -1));   // [N21-NGW]
+                    e.Terms.Add(Tm("xngChua", "Kết quả XXN NG (chiếc chờ XXN thành hàng lỗi)", -1));   // [XXN-KH]
                     e.Terms.Add(Tm("nxGiu", "Hàng đã sửa giữ ở Tồn hàng lỗi đã xử lý", -1));   // [SUA-XL-GIU]
                     e.Terms.RemoveAll(x => x.Value == 0 && !(x.Label == "Nhận Hàng mới" || x.Label == daLamTerm.Label));
                     G.Explains["ChuaLam"] = e;
@@ -2946,6 +3021,7 @@ namespace MES.Web.Services
                     cg.Terms.Add(Tm("gm", "Giao Hàng mới", -1));
                     cg.Terms.Add(Tm("blDa", "Báo hàng lỗi (phát hiện sau khi nhận)", -1));   // [GN-NG-AFTER]
                     if (V("blDaW") != 0) cg.Terms.Add(Tm("blDaW", "Báo lỗi dư từ NG ở WTS (lấy từ hàng đã làm chưa giao)", -1));   // [N21-NGW] (rà lượt 2 M2: chỉ khi có — không thêm dòng 0 vào lời chặn)
+                    if (V("xngDa") != 0) cg.Terms.Add(Tm("xngDa", "Kết quả XXN NG (chiếc chờ XXN thành hàng lỗi)", -1));   // [XXN-KH]
                     cg.Terms.RemoveAll(x => x.Value == 0 && x.Label == "Báo hàng lỗi (phát hiện sau khi nhận)");
                     G.Explains["ConGiao"] = cg;
 
@@ -2953,8 +3029,9 @@ namespace MES.Web.Services
                         Formula = "Nhận Hàng lỗi + Nhận Hàng sửa trả về chưa đạt + NG (WTS, có vụ) + Báo hàng lỗi − Gửi đi nhờ sửa − Tự sửa trả − Chuyển hàng lỗi − Huỷ − Trả khách", Rule = "L5, K1",   // [GN-NG-AFTER]
                         Note = "Hàng lỗi CỦA NHÓM (bị trả về vì lỗi công đoạn trước, hoặc tự làm hỏng). Trần khi giao phân loại Hàng lỗi không tích: gửi nhờ sửa / tự sửa xong trả về; và khi Huỷ / Trả khách.", Result = G.LoiGiu }; // [GN-PLH] mục 36: trước "giao từ ô"
                     lg.Terms.Add(Tm("nl", "Nhận Hàng lỗi", 1)); lg.Terms.Add(Tm("ngc", "NG (WTS, có vụ)", 1));   // [N21-NGW] NG chưa báo lỗi không vào Tồn hàng lỗi
-                    lg.Terms.Add(Tm("nlTv", "Sửa chưa đạt — đã tự trả nơi làm lỗi", -1)); lg.Terms.Add(Tm("nlv", "Nhận Hàng sửa trả về chưa đạt", 1));   // [N18-TRAVE]
+                    lg.Terms.Add(Tm("nlTv", "Sửa chưa đạt / sửa xong chờ XXN — đã tự trả", -1)); lg.Terms.Add(Tm("nlv", "Nhận Hàng sửa trả về chưa đạt", 1));   // [N18-TRAVE]
                     lg.Terms.Add(Tm("bl", "Báo hàng lỗi (phát hiện sau khi nhận)", 1));   // [GN-NG-AFTER]
+                    lg.Terms.Add(Tm("xng", "Kết quả XXN NG (chiếc chờ XXN thành hàng lỗi)", 1));   // [XXN-KH]
                     lg.Terms.Add(Tm("glGui", "Gửi đi nhờ sửa", -1)); lg.Terms.Add(Tm("glTu", "Tự sửa trả", -1)); lg.Terms.Add(Tm("glChuyen", "Chuyển hàng lỗi", -1)); // [GN-CELL2]
                     lg.Terms.Add(Tm("glHuy", "Huỷ hàng lỗi", -1)); lg.Terms.Add(Tm("glKhach", "Trả khách hàng lỗi", -1)); // [GN-NG-OUT]
                     lg.Terms.RemoveAll(x => x.Value == 0 && x.Label != "Nhận Hàng lỗi");
@@ -3362,7 +3439,14 @@ namespace MES.Web.Services
                 events.Add((r.At, 5, r.Id, () => { var rc = RCopy(rr0); rc.Checks.AddRange(autoCk); foreach (var tv in tvs) Copy(tv); }, new LedgerStepRow
                 {
                     Kind = "KQSUA", Group = r.Group, Cell = r.Cell, Qty = r.Pass + r.Fail, Ng = r.Fail, RefId = r.Id, TraVeTxIds = tvs.Select(x => x.Id).ToList(),   // [N18-TRAVE]
-                    Text = $"{GroupLabel(r.Group)} ghi Kết quả sửa {r.Pass + r.Fail:0.##} · ô {HandoverCell.Label(r.Cell)}"
+                    Text = HandoverRepairKind.IsXxn(r.Kind)   // [XXN-KH 2026-12-13] mục XXN khách hàng (không phải sửa)
+                           ? $"{GroupLabel(r.Group)} {RepKindText(r.Kind)} · {r.Pass + r.Fail:0.##} chiếc · ô {HandoverCell.Label(r.Cell)}"   // [XXN-3A] a.1 ghi ở số chưa đạt
+                             + (r.Kind == HandoverRepairKind.SuaCho && r.Cell == HandoverCell.Sua ? " → phần mềm tự trả nơi báo lỗi, ô Hàng sửa trả về chưa đạt (chờ XXN)" : "")
+                             + (r.NgCaseId is long vx && vx > 0 ? $" · {NgCaseNo.Format(vx)}" : "")
+                             + (r.Kind == HandoverRepairKind.Xxn && autoCk.Count > 0 ? " → ô Hàng lỗi đã xử lý" + XlStepNote(RepairDest(inp, r), r.Group) : "")
+                             + (r.Group == "GC" && !string.IsNullOrEmpty(r.ToNC) && !IsRepMark(r.ToNC) && okAuto != 0 ? $" vào {NcText(r.ToNC)}" : "")
+                             + (string.IsNullOrEmpty(r.Who) ? "" : $" · {r.Who}") + $" · Kết quả sửa #{r.Id}"
+                           : $"{GroupLabel(r.Group)} ghi Kết quả sửa {r.Pass + r.Fail:0.##} · ô {HandoverCell.Label(r.Cell)}"
                            + (r.NgCaseId is long v0 && v0 > 0 ? $" · {NgCaseNo.Format(v0)}" : "")
                            + (autoCk.Count > 0 && r.ToNC == RepTot && RepairDest(inp, r) == "XONG"   // [PH1112D-TU-SUA-MOI] chữ dòng B: hàng tốt của bên giao
                                ? $" · đạt {r.Pass:0.##} → hàng tốt của {GroupLabel(r.Group)} (Đã làm chưa giao{(r.Group == "GC" ? " — xong NC cuối" : "")}; bên nhận chưa từng nhận, giao lại như Hàng mới; không ghi WTS số lượng)"
@@ -3387,6 +3471,15 @@ namespace MES.Web.Services
                                + (string.IsNullOrEmpty(c.Who) ? "" : $" · {c.Who}") + $" · Kết quả sửa #{r.Id}"
                     }));
                 }
+            }
+            foreach (var x in inp.Xxns)   // [XXN-KH 2026-12-13] KCS kết thúc XXN
+            {
+                var xx = x;
+                events.Add((x.At, 7, x.Id, () => partial.Xxns.Add(xx), new LedgerStepRow
+                {
+                    Kind = "XXN", Group = x.Group, Cell = x.Kind == HandoverRepairKind.KqNg ? HandoverCell.Loi : null, Qty = x.Qty,
+                    Ng = x.Kind == HandoverRepairKind.KqNg ? x.Qty : 0, RefId = x.Id, Text = XxnText(x)
+                }));
             }
             foreach (var w in inp.Wts)
             {
@@ -3782,7 +3875,7 @@ namespace MES.Web.Services
             if (!mains.Any()) return;
             var gnet  = G.NhanMoi + G.NhanLoiXl + V("nhRet") - recvNg - V("ghSend")
                       - V("nxGiu") - V("nxDa");   // [SUA-XL-GIU] hàng đã sửa giữ ô / tính đã làm: không vào hàng của từng mã CV
-            var rr    = V("glTra") - recvNg + V("blChua");   // [GN-NG-AFTER] báo lỗi lấy từ hàng chưa làm = chiếc đã rời Chưa làm (như trả hàng lỗi)
+            var rr    = V("glTra") - recvNg + V("blChua") + V("xngChua");   // [XXN-KH] như báo lỗi lấy từ hàng chưa làm   // [GN-NG-AFTER] báo lỗi lấy từ hàng chưa làm = chiếc đã rời Chưa làm (như trả hàng lỗi)
             FillWaitLines(G, mains, gnet, rr, G.ChuaLam, "");
         }
 
@@ -4044,10 +4137,14 @@ namespace MES.Web.Services
 
         /// <summary>[GC-SUA-TAI-CHO] Chữ 1 Kết quả sửa (diễn giải, dòng B, khung lỗi).</summary>
         public static string RepairText(InRepair r)
-            => $"Kết quả sửa #{r.Id} · {GroupLabel(r.Group)} sửa {r.Pass + r.Fail:0.##} lấy từ ô {HandoverCell.Label(r.Cell)}"
+            => (HandoverRepairKind.IsXxn(r.Kind)   // [XXN-KH 2026-12-13] mục XXN khách hàng: không phải sửa
+                   ? $"Kết quả sửa #{r.Id} · {RepKindText(r.Kind)} · {GroupLabel(r.Group)} {r.Pass + r.Fail:0.##} lấy từ ô {HandoverCell.Label(r.Cell)}"
+                   : $"Kết quả sửa #{r.Id} · {GroupLabel(r.Group)} sửa {r.Pass + r.Fail:0.##} lấy từ ô {HandoverCell.Label(r.Cell)}")
                + (r.NgCaseId is long v && v > 0 ? $" · {NgCaseNo.Format(v)}" : "")
-               + $" · đạt {r.Pass:0.##}" + (r.AutoOk ? "" : " (chờ KCS)")   // [N17-KCS-BO] chứng từ mới: đạt vào thẳng ô đạt
-               + (r.Fail != 0 ? $" · không đạt {r.Fail:0.##} → ô Hàng lỗi" : "")
+               + (r.Kind == HandoverRepairKind.SuaCho && r.Cell == HandoverCell.Sua   // [XXN-3A] a.1: sửa xong, chiếc vẫn là hàng lỗi → tự trả nơi báo lỗi
+                   ? $" · sửa xong {r.Fail:0.##} — chờ XXN, tự trả nơi báo lỗi (ô Hàng sửa trả về chưa đạt)"
+                   : $" · đạt {r.Pass:0.##}" + (r.AutoOk ? "" : " (chờ KCS)")   // [N17-KCS-BO] chứng từ mới: đạt vào thẳng ô đạt
+                     + (r.Fail != 0 ? $" · không đạt {r.Fail:0.##} → ô Hàng lỗi" : ""))
                + (string.IsNullOrEmpty(r.ToNC) ? "" : " · " + RepMarkText(r.ToNC))   // [SUA-XL-GIU][SUA-OK-NC] chữ dấu
                + (string.IsNullOrEmpty(r.Who) ? "" : $" · {r.Who}");
 
@@ -4165,8 +4262,26 @@ namespace MES.Web.Services
         };
 
         /// <summary>[GC-SUA-TAI-CHO] Chữ 1 lần KCS xác nhận.</summary>
+        /// <summary>[XXN-KH 2026-12-13] Chữ loại lần bấm mục XXN (Lịch sử, dòng B, diễn giải ô).</summary>
+        public static string RepKindText(string? kind) => kind switch
+        {
+            HandoverRepairKind.Xxn    => "XXN KH — khách OK (không sửa, không cần ghi giờ sửa)",
+            HandoverRepairKind.XxnCho => "XXN KH sau gia công — không sửa, chiếc đi tiếp như hàng mới, chờ KCS XXN",
+            HandoverRepairKind.SuaCho => "Sửa xong — chờ XXN",
+            _ => "Sửa",
+        };
+
+        /// <summary>[XXN-KH 2026-12-13] Chữ 1 lần KCS bấm Kết quả XXN (dòng B, diễn giải ô, chặng vụ).</summary>
+        public static string XxnText(InXxn x)
+            => $"Kết quả XXN #{x.Id} · {GroupLabel(x.Group)} · {NgCaseNo.Format(x.NgCaseId)} · "
+               + (x.Kind == HandoverRepairKind.KqOk ? $"khách OK {x.Qty:0.##} (khép mã vụ, chiếc là hàng tốt)"
+                  : x.Kind == HandoverRepairKind.KqNg ? $"khách NG {x.Qty:0.##} → ô Hàng lỗi {GroupLabel(x.Group)} (lấy từ {(x.Source == HandoverRepairKind.SrcChua ? "hàng chưa kiểm" : "hàng đã kiểm xong chưa giao")}) — trả khách xin phôi"
+                  : $"{x.Kind} {x.Qty:0.##}")
+               + (string.IsNullOrEmpty(x.Notes) ? "" : $" · {x.Notes}") + (string.IsNullOrEmpty(x.Who) ? "" : $" · {x.Who}");
+
         public static string RepairCheckText(InRepair r, InRepairCheck c)
-            => (c.Auto ? $"Sửa đạt (không cần KCS xác nhận — N17) · Kết quả sửa #{r.Id} · {GroupLabel(r.Group)} · đạt {c.Ok:0.##}"   // [N17-KCS-BO 2026-11-23]
+            => (c.Auto && HandoverRepairKind.IsXxn(r.Kind) ? $"{RepKindText(r.Kind)} · Kết quả sửa #{r.Id} · {GroupLabel(r.Group)} · {c.Ok:0.##} chiếc"   // [XXN-KH]
+               : c.Auto ? $"Sửa đạt (không cần KCS xác nhận — N17) · Kết quả sửa #{r.Id} · {GroupLabel(r.Group)} · đạt {c.Ok:0.##}"   // [N17-KCS-BO 2026-11-23]
                        : $"KCS xác nhận #{c.Id} (Kết quả sửa #{r.Id} · {GroupLabel(r.Group)}) · đạt {c.Ok:0.##}")
                + (c.Ng != 0 ? $" · loại {c.Ng:0.##} → ô Hàng lỗi {GroupLabel(r.Group)}" : "")
                + (r.Group == "GC" && !string.IsNullOrEmpty(r.ToNC) && !IsRepMark(r.ToNC) && c.Ok != 0 ? $" · vào {NcText(r.ToNC)}" : "")
@@ -4460,6 +4575,9 @@ namespace MES.Web.Services
                 // [N19-BU-VU 2026-11-26] Đã giao Gia công theo mã vụ nhiều hơn phôi khách gửi bù của vụ (khoá "BUV|<vụ>") — vd huỷ phiếu bù khi phôi bù đã giao theo vụ.
                 //   HandoverWhy lần ra phiếu Kho → Gia công bù theo vụ cần huỷ trước. Nguồn: CLAUDE (G-F); HÙNG 26/11 03:49 OK.
                 if (cs.BuVao > 0) Put($"BUV|{cs.Id}", cs.DaBuMoi - cs.BuVao, $"{cs.No}: đã giao Gia công theo mã vụ {cs.BuVao:0.##} nhiều hơn phôi khách gửi bù {cs.DaBuMoi:0.##}");
+                // [XXN-KH 2026-12-13] Kết quả XXN của KCS nhiều hơn số chiếc chờ XXN của vụ (khoá "XXN|<vụ>") — vd huỷ lần bấm "chỉ XXN sau gia công" khi KCS đã kết thúc XXN.
+                if (cs.ChoXxn != 0 || cs.XxnOk + cs.XxnNg > 0) Put($"XXN|{cs.Id}", Math.Min(cs.ChoXxn, cs.MinChoXxn), $"{cs.No}: Kết quả XXN của KCS ({cs.XxnOk + cs.XxnNg:0.##}) nhiều hơn số chiếc chờ XXN"
+                    + (cs.MinChoXxn < cs.ChoXxn ? " (theo thứ tự thời gian: KCS bấm trước khi có chiếc chờ XXN)" : ""));   // [XXN-KH rà độc lập T2]
             }
             return d;
         }

@@ -14,7 +14,7 @@ import sys, asyncio, json, urllib.request
 from playwright.async_api import async_playwright
 PORT = sys.argv[1]; OUT = sys.argv[2]
 BASE = f"http://127.0.0.1:{PORT}"
-SIX = ["Sửa tại bộ phận mình / XXN KH", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
+SIX = ["Sửa tại bộ phận mình", "Gửi bộ phận khác sửa", "Trả nơi làm lỗi", "Giữ lại, xử lý sau", "Huỷ", "Trả khách"]
 fails = 0
 def get(path): return json.loads(urllib.request.urlopen(BASE + path).read().decode())
 def post(path): return json.loads(urllib.request.urlopen(urllib.request.Request(BASE + path, data=b"", method="POST")).read().decode())
@@ -31,10 +31,13 @@ async def open_form(pg, grp):
 async def click(m, pg, text, wait=800):
     await m.locator("button.gn-cellbtn", has_text=text).first.click(); await pg.wait_for_timeout(wait)
 async def six(m):
+    # [XXN-KH 13/12] form 7 nút: nút thứ 7 "Xin xác nhận KH (XXN)" kiểm ở drive_xxn.py — ở đây so 6 nút N23 như cũ (nút XXN phải có, xám cùng nút Sửa)
     out = []
     for x in await m.locator("div.row.g-1 button.gn-cellbtn").all():
         out.append(((await x.inner_text()).strip(), await x.is_disabled()))
-    return out
+    xx = [o for o in out if o[0] == "Xin xác nhận KH (XXN)"]
+    ok(len(out) == 7 and len(xx) == 1 and out[-1] == xx[0] and xx[0][1] == out[0][1], "(XXN-KH) nút thứ 7 \"Xin xác nhận KH (XXN)\" có, xám cùng nút Sửa", out)
+    return [o for o in out if o[0] != "Xin xác nhận KH (XXN)"]
 async def close_modal(pg):
     while await pg.locator(".mes-modal").count():
         await modal(pg).locator(".mes-modal-footer button.btn-secondary").first.click(); await pg.wait_for_timeout(600)

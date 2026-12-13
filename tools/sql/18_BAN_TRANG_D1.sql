@@ -19,7 +19,7 @@ GO
 --     Sau khi khoá tài khoản mà KHÔNG còn tài khoản nhóm ADMIN nào hoạt động → báo lỗi + ROLLBACK.
 --
 --   XOÁ (giao dịch test): WTS (+ phát sinh, giờ nghỉ, số chuẩn), Việc không ra SP, Update TG chuẩn (lô + chi tiết), Giao nhận (phiếu, lần nhận,
---     báo lỗi sau nhận, Kết quả sửa + KCS xác nhận, phiếu bù, huỷ phần chưa nhận), vụ lỗi, Kho vật liệu (+ lịch sử), StockTransactions,
+--     báo lỗi sau nhận, Kết quả sửa + KCS xác nhận, Kết quả XXN [XXN-KH 13/12], phiếu bù, huỷ phần chưa nhận), vụ lỗi, Kho vật liệu (+ lịch sử), StockTransactions,
 --     snapshot quy trình PO (mọi bảng KhPlanRouteSnapshot*), Kế hoạch / PO (+ lịch sử sửa PO, PO đã xoá). Part test PartNo
 --     LIKE 'T1-PM%' (gồm cả T1-PM8-… do SqlDongThoi S8 tạo) + công đoạn / máy đồng dạng / xác nhận / thuộc tính / lịch sử của chính Part đó.
 --   GIỮ (danh mục): khách hàng, Part Master (trừ T1-PM-…), người dùng + nhóm quyền, thiết bị, đồ gá, dao, sơ đồ tổ chức, ca làm việc, WTS tiêu chuẩn
@@ -38,6 +38,7 @@ CREATE TABLE #Dem (Thu int IDENTITY(1,1) PRIMARY KEY, Bang sysname NOT NULL, Loa
 INSERT #Dem (Bang, Loai) VALUES
  (N'WtsExtraItems', N'xoá'), (N'WtsBreakWorkLogs', N'xoá'), (N'WtsProductionLogStds', N'xoá'), (N'StdUpdateBatchDetails', N'xoá'), (N'StdUpdateBatches', N'xoá'),
  (N'WtsProductionLogs', N'xoá'), (N'WorkerActivityLogs', N'xoá'),
+ (N'HandoverXxn', N'xoá'),   -- [XXN-KH 2026-12-13] bảng SQL 28 (Kết quả XXN của KCS)
  (N'HandoverRepairChecks', N'xoá'), (N'HandoverRepairResults', N'xoá'), (N'HandoverReplacements', N'xoá'), (N'HandoverTxCloses', N'xoá'),
  (N'HandoverNgReports', N'xoá'), (N'HandoverReceives', N'xoá'), (N'HandoverTransactions', N'xoá'), (N'NgCases', N'xoá'),
  (N'KhoVatLieuChangeLogs', N'xoá'), (N'KhoVatLieus', N'xoá'), (N'StockTransactions', N'xoá'),
@@ -120,6 +121,7 @@ DELETE FROM dbo.WtsProductionLogs;
 DELETE FROM dbo.WorkerActivityLogs;
 
 -- (2) Giao nhận (phiếu trả tự lập trỏ lần nhận gốc → gỡ trỏ trước), vụ lỗi
+DELETE FROM dbo.HandoverXxn;   -- [XXN-KH 2026-12-13] SQL 28: khoá ngoại tới KhPlanDetails / NgCases / HandoverTransactions — xoá trước
 DELETE FROM dbo.HandoverRepairChecks;
 DELETE FROM dbo.HandoverRepairResults;
 DELETE FROM dbo.HandoverReplacements;

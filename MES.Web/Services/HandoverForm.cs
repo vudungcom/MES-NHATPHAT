@@ -68,6 +68,10 @@ namespace MES.Web.Services
         public const string AKhach  = "KHACH";    // trả khách
         public const string ATraLai = "TRALAI";   // Tồn hàng sửa: trả lại nơi gửi (chưa sửa được) → ô Hàng lỗi bên kia
         public const string ASuaXong = "SUAXONG"; // Tồn hàng sửa: sửa xong, trả nơi gửi → ô Hàng lỗi đã xử lý bên kia ((a) Hùng 17:35)
+        public const string AXxn    = "XXN";      // [XXN-KH 2026-12-13] nút "Xin xác nhận KH (XXN)" — tách khỏi nút Sửa (Hùng 12/12 16:06, khách Câu hỏi 8)
+        /// <summary>[XXN-KH] Lựa chọn mục XXN gửi máy chủ (FormGiaoRequest.XxnOpt): 1 OK · 3a sửa xong rồi XXN (chờ khách 8.1) · 3b không sửa, chỉ XXN sau gia công.
+        ///   "2 · NG" = nút Trả khách (trang gửi Action KHACH).</summary>
+        public const string XxnOk = "OK", XxnNg = "NG", XxnSauA = "SAU_A", XxnSauB = "SAU_B";
 
         // Bước 4 — giao hàng lỗi: trả nơi gây lỗi (ô Hàng lỗi) / gửi nhờ sửa (ô Hàng sửa)
         public const string PTra = "TRA";
@@ -748,7 +752,9 @@ namespace MES.Web.Services
         // ================================================================
         public const string BNho = "NHO";   // nút "Gửi bộ phận khác sửa" (gửi máy chủ: Action GIAO + Purpose NHO)
         public const string BTra = "TRA";   // nút "Trả nơi làm lỗi" (gửi máy chủ: Action GIAO + Purpose TRA)
-        public const string LblSua = "Sửa tại bộ phận mình / XXN KH", LblNho = "Gửi bộ phận khác sửa", LblTra = "Trả nơi làm lỗi",
+        // [XXN-KH 2026-12-13] nút Sửa chỉ còn sửa (mockup Câu hỏi 8: "đổi tên thành Sửa tại bộ phận mình"); XXN là nút riêng thứ 7.
+        public const string LblXxn = "Xin xác nhận KH (XXN)";
+        public const string LblSua = "Sửa tại bộ phận mình", LblNho = "Gửi bộ phận khác sửa", LblTra = "Trả nơi làm lỗi",
                             LblGiu = "Giữ lại, xử lý sau", LblHuy = "Huỷ", LblKhach = "Trả khách";
 
         // ── [D6-LS-VIEC 2026-11-26] Lịch sử phiếu: chữ "việc" theo tên nút mới (mockup dòng 6 — khách tích Đúng 23/11: "Ô vàng: chữ đổi theo nút mới").
@@ -843,18 +849,19 @@ namespace MES.Web.Services
             var G = HandoverLedgerService.GroupLabel(group);
             var b = new Dictionary<string, (bool On, string Why)>
             {
-                [ASua] = (true, ""), [BNho] = (true, ""), [BTra] = (true, ""), [AGiu] = (true, ""), [AHuy] = (true, ""), [AKhach] = (true, "")
+                [ASua] = (true, ""), [BNho] = (true, ""), [BTra] = (true, ""), [AGiu] = (true, ""), [AHuy] = (true, ""), [AKhach] = (true, ""),
+                [AXxn] = (true, ""),   // [XXN-KH]
             };
             void Off(string why, params string[] codes) { foreach (var c in codes) b[c] = (false, why); }
             if (pos.TaroPhoi)
-                Off("Phôi lỗi Taro phát hiện khi đang làm: chỉ trả về Kho (nơi gây lỗi Khách hàng)", ASua, BNho, AGiu, AHuy, AKhach);
+                Off("Phôi lỗi Taro phát hiện khi đang làm: chỉ trả về Kho (nơi gây lỗi Khách hàng)", ASua, BNho, AGiu, AHuy, AKhach, AXxn);
             else if (pos.HeldCell == HandoverCell.LamHo)
-                Off("Hàng làm hộ bị lỗi: chỉ Gia công sửa — gửi trả Gia công (ô Hàng lỗi, cùng vụ)", ASua, BTra, AGiu, AHuy, AKhach);
+                Off("Hàng làm hộ bị lỗi: chỉ Gia công sửa — gửi trả Gia công (ô Hàng lỗi, cùng vụ)", ASua, BTra, AGiu, AHuy, AKhach, AXxn);
             else if (pos.LamHoNgW)   // [N21-NGW] NG ở WTS Taro làm hộ: báo lỗi (vụ làm hộ) rồi trả Gia công, hoặc chỉ báo lỗi giữ lại
-                Off("Hàng làm hộ bị lỗi: chỉ Gia công sửa — gửi trả Gia công (ô Hàng lỗi, cùng vụ)", ASua, BTra, AHuy, AKhach);
+                Off("Hàng làm hộ bị lỗi: chỉ Gia công sửa — gửi trả Gia công (ô Hàng lỗi, cùng vụ)", ASua, BTra, AHuy, AKhach, AXxn);
             else if (pos.HeldCell == HandoverCell.Xl)
             {
-                Off("Hàng đã sửa bị hỏng lại: trả lại bộ phận làm lỗi / bộ phận đã sửa (ô Hàng lỗi, cùng vụ)", ASua, BNho, AGiu, AHuy, AKhach);
+                Off("Hàng đã sửa bị hỏng lại: trả lại bộ phận làm lỗi / bộ phận đã sửa (ô Hàng lỗi, cùng vụ)", ASua, BNho, AGiu, AHuy, AKhach, AXxn);
                 if (TraTarget(group, pos, cs, cause) == null) Off("Không có bộ phận nào để trả lại", BTra);
             }
             else if (pos.HeldCell == HandoverCell.Sua)
@@ -866,7 +873,7 @@ namespace MES.Web.Services
             else
             {
                 if (row.ApplyWorkflow && group != "GC" && cs is { IsLamHo: true })   // [TARO-LAMHO-NC][LAMHO-OFF] vụ làm hộ: chỉ Gia công sửa (máy chủ chặn — KetQuaSua)
-                    Off($"{cs.No} là {cs.LamHoTen}: chỉ Gia công sửa", ASua);
+                    Off($"{cs.No} là {cs.LamHoTen}: chỉ Gia công sửa", ASua, AXxn);
                 if (TraTarget(group, pos, cs, cause) == null)
                 {
                     string why;
@@ -885,8 +892,38 @@ namespace MES.Web.Services
             {
                 new(ASua, LblSua, b[ASua].On, b[ASua].Why), new(BNho, LblNho, b[BNho].On, b[BNho].Why), new(BTra, LblTra, b[BTra].On, b[BTra].Why),
                 new(AGiu, LblGiu, b[AGiu].On, b[AGiu].Why), new(AHuy, LblHuy, b[AHuy].On, b[AHuy].Why), new(AKhach, LblKhach, b[AKhach].On, b[AKhach].Why),
+                new(AXxn, LblXxn, b[AXxn].On, b[AXxn].Why),   // [XXN-KH 2026-12-13] nút thứ 7 (mockup Câu hỏi 8 — ô viền cam)
             };
         }
+
+        /// <summary>[XXN-KH 2026-12-13] Mục XXN lựa chọn 3b "XXN sau gia công — không sửa" dùng được cho dòng đang chọn không (null = được, còn lại = lý do xám).
+        ///   Cùng điều kiện máy chủ (HandoverService.CreateRepairResultOnceAsync): Gia công / HTSP, ô Hàng lỗi của mình (hoặc lỗi mới phát hiện), vụ mình phát hiện, không phải vụ làm hộ.</summary>
+        public static string? XxnSauBWhy(LedgerRow row, string group, FormPos pos, LedgerCase? cs)
+        {
+            if (!HandoverService.XxnChoGroup(group)) return "chỉ Gia công / HTSP (bộ phận đứng trước KCS)";
+            if (pos.Fresh) return null;
+            if (pos.HeldCell != HandoverCell.Loi) return "chỉ chiếc ở ô Hàng lỗi của bộ phận mình";
+            if (cs == null || cs.Id <= 0 || cs.DetectGroup != group || cs.IsLamHo) return "chỉ chiếc bộ phận mình phát hiện lỗi (vụ bộ phận khác phát hiện: XXN ở nơi phát hiện)";
+            return null;
+        }
+
+        /// <summary>[XXN-3A 2026-12-13] Mục XXN lựa chọn 3a "Sửa xong rồi XXN" dùng được cho dòng đang chọn không (null = được, còn lại = lý do xám).
+        ///   Ô Hàng sửa (a.1 — bộ phận khác gửi sửa): vụ có nơi báo lỗi là bộ phận khác → sửa xong phần mềm tự trả nơi báo lỗi ô "Hàng sửa trả về chưa đạt".
+        ///   Ô Hàng lỗi / lỗi mới (a.2): như 3b (Gia công / HTSP, vụ mình phát hiện — sửa xong đi tiếp như hàng mới). Cùng điều kiện máy chủ.
+        ///   Nguồn: KHÁCH 13/12 14:36; HÙNG 13/12 14:41.</summary>
+        public static string? XxnSauAWhy(LedgerRow row, string group, FormPos pos, LedgerCase? cs)
+        {
+            if (!pos.Fresh && pos.HeldCell == HandoverCell.Sua) return HandoverService.XxnSuaA1Why(row, cs?.Id, group);
+            return XxnSauBWhy(row, group, pos, cs);
+        }
+
+        /// <summary>[XXN-3A] Nơi phần mềm tự trả chiếc a.1 (nơi báo lỗi của vụ) — null = không phải a.1.</summary>
+        public static string? XxnSauATo(LedgerRow row, string group, FormPos pos, LedgerCase? cs)
+            => !pos.Fresh && pos.HeldCell == HandoverCell.Sua && HandoverService.XxnSuaA1Why(row, cs?.Id, group) == null ? cs!.DetectGroup : null;
+
+        /// <summary>[XXN-3A] Nhãn "sửa xong, chờ XXN n" ở nơi báo lỗi: chiếc a.1 đã quay về ô Hàng lỗi (số ≤ đang giữ ô Hàng lỗi của vụ). 0 = không có.</summary>
+        public static decimal SuaChoWait(LedgerCase c, string group)
+            => c.SuaChoA1 > 0 && c.DetectGroup == group ? Math.Min(c.SuaChoA1, c.HeldAt(group, HandoverCell.Loi)) : 0;
 
         /// <summary>[N23-SUA-GIAO] Sửa tại bộ phận mình (vụ đang giữ, nơi báo lỗi là bộ phận sản xuất khác nhóm): ô "Đạt → giao đến", mặc định nơi báo lỗi.
         ///   Cell = ô bên nhận: Hàng lỗi đã xử lý khi phần đạt giữ ô Tồn hàng lỗi đã xử lý (sổ RepairDest "GIU": dấu @XONG + nhóm sửa là bộ phận sản xuất / Kho);

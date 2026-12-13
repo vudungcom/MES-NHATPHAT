@@ -158,6 +158,21 @@
     bool IsNho => !IsTot && _action == HandoverForm.BNho;
     bool IsTra => !IsTot && _action == HandoverForm.BTra;
     bool IsSua => Act == HandoverForm.ASua;
+    // [XXN-KH 2026-12-13] Nút "Xin xác nhận KH (XXN)" — mục riêng 3 lựa chọn (mockup Câu hỏi 8, khách chốt 8.2–8.4 A 12/12 20:09; Hùng 12/12 16:06).
+    //   1 · OK = đi như sửa đạt (Kết quả sửa loại XXN, không cần ghi giờ sửa) · 2 · NG = nút Trả khách · 3a sửa xong rồi XXN (chờ khách tích lại 8.1 — xám)
+    //   · 3b không sửa, chỉ XXN sau gia công (Kết quả sửa loại XXNCHO: chiếc đi tiếp như hàng mới, mã vụ chờ XXN, KCS bấm Kết quả XXN ở bảng).
+    bool IsXxn => Act == HandoverForm.AXxn;
+    string _xxnOpt = "";
+    bool XxnOk => IsXxn && _xxnOpt == HandoverForm.XxnOk;
+    bool XxnB  => IsXxn && _xxnOpt == HandoverForm.XxnSauB;
+    // [XXN-3A 2026-12-13] 3a "Sửa xong rồi XXN" (khách 13/12 14:36): ô Hàng sửa = a.1 (phần mềm tự trả nơi báo lỗi ô Hàng sửa trả về chưa đạt);
+    //   ô Hàng lỗi / lỗi mới = a.2 (như 3b: sửa xong đi tiếp như hàng mới, vụ chờ XXN).
+    bool XxnA  => IsXxn && _xxnOpt == HandoverForm.XxnSauA;
+    string? XxnATo => XxnA && Pos != null ? HandoverForm.XxnSauATo(Row, _group, Pos, Case) : null;
+    bool XxnA2 => XxnA && !(Pos is { Fresh: false } && Pos.HeldCell == HandoverCell.Sua);
+    /// <summary>[XXN-KH] Lần bấm đi như sửa đạt (đích hàng theo vụ — cùng hàm máy chủ): Sửa, XXN 1 · OK, XXN 3b.</summary>
+    bool SuaLike => IsSua || XxnOk || XxnB || XxnA2;   // [XXN-3A] + a.2
+    decimal PassNow => IsSua ? _pass : XxnOk || XxnB || XxnA2 ? _qty : 0;
     bool HelpFrom => Pos?.HelpFrom != null;
     bool LamHo => IsTot && Pos is { LamHo: true };
     /// <summary>[TARO-LAMHO-NC] Hàng làm hộ bị lỗi (vụ giữ ô LAMHO): chỉ trả Gia công vào ô Hàng lỗi, cùng vụ.</summary>
@@ -246,7 +261,7 @@
     bool NcForSua => IsSua && _group == "GC" && _pass > 0;
 
     /// <summary>[SUA-XL-GIU][SUA-OK-NC 2026-11-10] Đích hàng sửa đạt (cùng hàm máy chủ): dấu (không chọn NC) / NC / null. Chỉ khi sửa có số đạt.</summary>
-    string? RepTarget => !(IsSua && _pass > 0) ? null
+    string? RepTarget => !(SuaLike && PassNow > 0) ? null   // [XXN-KH] + mục XXN 1 / 3b
         : IsFresh ? HandoverForm.RepairTarget(Row, _group, _group, Pos!.NgNc, FreshOrigin, PrevOn ? EffCause : _group, Pos!.NgSource == HandoverNgSource.Da)   // [N21-NGW] FreshOrigin
         : HandoverForm.RepairTarget(Row, _caseId ?? 0, _group);
     bool RepMark => HandoverLedgerService.IsRepMark(RepTarget);
@@ -293,6 +308,7 @@
             if (_pass + SuaFailSent <= 0) return "Nhập số sửa đạt" + (SuaFailInput ? " hoặc chưa đạt." : ".");
             if (_pass + SuaFailSent > Have) return $"Sửa đạt + chưa đạt vượt tối đa {Have:0.##}.";
         }
+        else if (IsXxn && XxnOptWhy(_xxnOpt) is string xw) return xw;   // [XXN-KH] chưa chọn / lựa chọn xám
         else if (_qty <= 0) return "Nhập số lượng.";
         else if (_qty > Have) return $"Số lượng vượt tối đa {Have:0.##}.";
         if (IsGiao && string.IsNullOrEmpty(Dest)) return "Chọn bộ phận nhận.";
@@ -427,7 +443,8 @@
         return no;
     }
 
-    string CaseSub(LedgerCase c) => c.Id == 0 ? HandoverForm.CaseOriginText(Row, c) : c.CatLabel + " — " + HandoverForm.CaseOriginText(Row, c);
+    string CaseSub(LedgerCase c) => c.Id == 0 ? HandoverForm.CaseOriginText(Row, c) : c.CatLabel + " — " + HandoverForm.CaseOriginText(Row, c)
+        + (HandoverForm.SuaChoWait(c, _group) is decimal sw && sw > 0 ? $" · sửa xong, chờ XXN {sw:0.##} (bộ phận khác sửa — XXN ở mục XXN)" : "");   // [XXN-3A] a.1
 
     bool RowOn(ViewRow v) => _pos == v.P.Id && _posTot == v.FromTot && (v.CaseId == null || _caseId == v.CaseId);
 
@@ -527,7 +544,7 @@
         if (!Ready || IsTot) return;
         var bs = Btns;
         <div class="mb-3">
-            <div class="fw-semibold small mb-1">@StepNo(3) Làm gì <span class="small text-muted fw-normal">(6 nút giống nhau ở mọi bộ phận)</span></div>
+            <div class="fw-semibold small mb-1">@StepNo(3) Làm gì <span class="small text-muted fw-normal">(7 nút giống nhau ở mọi bộ phận)</span></div>
             <div class="row g-1">
                 @foreach (var a in bs)
                 {
@@ -553,6 +570,7 @@
             <div class="fw-semibold small mb-1">@StepNo(IsTot ? 3 : 4) Chi tiết</div>
             @GiaoBlock()
             @SuaBlock()
+            @XxnBlock()
             @if (!IsSua)
             {
                 <div class="mb-2">
@@ -793,14 +811,14 @@
     //   Phần đạt giữ ô Tồn hàng lỗi đã xử lý (HandoverForm.SuaGiveDefault) → ô "Sửa đạt → giao đến" (mặc định nơi báo lỗi; chọn "chưa giao" được).
     bool SuaFailInput => IsFresh || Pos?.HeldCell == HandoverCell.Sua;
     decimal SuaFailSent => SuaFailInput ? _fail : 0;
-    (string Dest, string Cell)? Give => IsSua && IsHeld ? HandoverForm.SuaGive(Row, _group, Case) : null;
+    (string Dest, string Cell)? Give => (IsSua || XxnOk) && IsHeld ? HandoverForm.SuaGive(Row, _group, Case) : null;   // [XXN-KH] + XXN 1 · OK (đi như sửa đạt)
     /// <summary>[PH1112D-TU-SUA-MOI 2026-12-12] Bộ phận sản xuất (bên giao) tự sửa chiếc bên nhận không nhận lúc nhận: đạt = hàng tốt của mình, giao lại ô Hàng mới
     ///   (mockup PH1112_TuSua cách B, khách chọn 11/12 20:00) — cùng hàm máy chủ (HandoverForm.TuSuaMoi).</summary>
-    bool TuMoi => IsSua && IsHeld && Case != null && _group != "KHO" && HandoverForm.TuSuaMoi(Row, Case, _group);
+    bool TuMoi => (IsSua || XxnOk) && IsHeld && Case != null && _group != "KHO" && HandoverForm.TuSuaMoi(Row, Case, _group);   // [XXN-KH] + XXN 1 · OK
     string? GiveDefault => Give?.Dest;
     // [N23-SUA-GIAO rà độc lập T1/T2] Workflow OFF chọn làm lại NC (khác dấu mặc định) → phần đạt không vào giữ ô → không giao kèm; mặc định không có trong danh sách được
     //   giao (luật máy chủ) → coi như "Chưa giao".
-    bool GiveOff => GiveDefault == null || _pass <= 0 || _suaTo == NoGive || (NcForSua && !string.IsNullOrEmpty(_ncNext));
+    bool GiveOff => GiveDefault == null || PassNow <= 0 || _suaTo == NoGive || (NcForSua && !string.IsNullOrEmpty(_ncNext));   // [XXN-KH] PassNow
     string? SuaToEff => GiveOff ? null : string.IsNullOrEmpty(_suaTo) ? (GiveOptions.Contains(GiveDefault!) ? GiveDefault : null) : _suaTo;
     /// <summary>[N23-SUA-CHUADAT] Nơi tự trả chiếc sửa chưa đạt (ô Hàng sửa) — cùng hàm máy chủ.</summary>
     string? FailTo => IsSua && Pos?.HeldCell == HandoverCell.Sua && Case != null && HandoverService.SuaFailReturnGroup(Row, Case.Id, _group) is string f && f != _group ? f : null;
@@ -820,7 +838,8 @@
     string GiveCellText => SuaToEff == null || Give == null ? "—" : HandoverCell.Label(Give.Value.Cell);
     string GiveLabel(string g) => HandoverLedgerService.GroupLabel(g) + (g == GiveDefault && !TuMoi ? " (nơi báo lỗi)" : "");   // [PH1112D-TU-SUA-MOI] mockup cách B: "HTSP ▾" (giao lại hàng tốt, không phải trả nơi báo lỗi)
     static string BtnStyle(HandoverForm.FormBtn a) => a.On ? "" : "border-style:dashed";
-    string BtnClass(HandoverForm.FormBtn a) => "gn-cellbtn w-100" + (_action == a.Code ? " on" : "") + (_action == a.Code && a.Code is HandoverForm.AHuy or HandoverForm.AKhach ? " border-danger" : "");
+    string BtnClass(HandoverForm.FormBtn a) => "gn-cellbtn w-100" + (_action == a.Code ? " on" : "") + (_action == a.Code && a.Code is HandoverForm.AHuy or HandoverForm.AKhach ? " border-danger" : "")
+                                               + (a.Code == HandoverForm.AXxn ? " border-warning" : "");   // [XXN-KH] mockup Câu hỏi 8: ô viền cam
 
     RenderFragment SuaBlock() => __builder =>
     {
@@ -901,6 +920,118 @@
         }
     };
 
+    // ── [XXN-KH 2026-12-13] Mục "Xin xác nhận KH (XXN)" (mockup Câu hỏi 8 — ô viền cam) ──
+    record XxnOptView(string Code, string Title, string Sub, string? Why);
+
+    List<XxnOptView> XxnOpts()
+    {
+        var khach = Btns.FirstOrDefault(b => b.Code == HandoverForm.AKhach);
+        return new List<XxnOptView>
+        {
+            new(HandoverForm.XxnOk, "1 · OK — khách nhận", "chiếc đi như hàng đã xử lý (như sửa đạt) — không cần ghi giờ sửa", null),
+            new(HandoverForm.XxnNg, "2 · NG — khách không nhận", "Trả khách, xin phôi (như nút Trả khách → Kho \"Nhận phôi bù\")", khach is { On: false } ? khach.Why : null),
+            new(HandoverForm.XxnSauA, "3a · Sửa xong rồi XXN", XxnASub(), Pos == null ? "" : HandoverForm.XxnSauAWhy(Row, _group, Pos, Case)),   // [XXN-3A] khách 13/12 14:36
+            new(HandoverForm.XxnSauB, "3b · XXN sau gia công — không sửa", "chiếc đi tiếp như hàng mới, mã vụ \"chờ XXN\"; cuối công đoạn KCS bấm Kết quả XXN", Pos == null ? "" : HandoverForm.XxnSauBWhy(Row, _group, Pos, Case)),
+        };
+    }
+
+    /// <summary>[XXN-3A] Chữ phụ lựa chọn 3a theo dòng đang chọn (a.1 ô Hàng sửa / a.2 ô Hàng lỗi của mình).</summary>
+    string XxnASub()
+    {
+        if (Pos is { Fresh: false } && Pos.HeldCell == HandoverCell.Sua)
+        {
+            var to = Case?.DetectGroup is string d && HandoverLedgerService.GroupCodes.Contains(d) ? HandoverLedgerService.GroupLabel(d) : "nơi báo lỗi";
+            return $"sửa xong, chiếc vẫn là hàng lỗi: phần mềm tự trả {to} (nơi báo lỗi) vào ô \"Hàng sửa trả về chưa đạt\", {to} XXN khách hàng";
+        }
+        return "sửa xong, chiếc đi tiếp như hàng mới, mã vụ \"chờ XXN\"; cuối công đoạn KCS bấm Kết quả XXN";
+    }
+
+    string? XxnOptWhy(string code)
+    {
+        if (string.IsNullOrEmpty(code)) return "Chọn kết quả xin xác nhận khách hàng (1 · OK / 2 · NG / 3 · XXN sau gia công).";
+        return XxnOpts().FirstOrDefault(o => o.Code == code) is { Why: string w } o2 ? $"\"{o2.Title}\" đang xám: {w}." : null;
+    }
+
+    string XxnOptClass(string code) => "gn-cellbtn w-100 text-start" + (_xxnOpt == code ? " on" : "");   // [XXN-KH] (luật Razor: không lồng nháy trong class)
+    static string XxnOptStyle(XxnOptView o) => o.Why == null ? "" : "border-style:dashed";
+    static string XxnOptWhyText(XxnOptView o) => o.Why == null ? "" : "xám: " + o.Why;
+
+    void PickXxnOpt(string code)
+    {
+        if (XxnOpts().FirstOrDefault(o => o.Code == code) is { Why: not null }) return;
+        _xxnOpt = code; _suaTo = ""; ClearError();
+    }
+
+    RenderFragment XxnBlock() => __builder =>
+    {
+        if (!IsXxn) return;
+        <div class="mb-2 p-2 border rounded border-warning">
+            <div class="fw-semibold small mb-1">Kết quả xin xác nhận khách hàng</div>
+            <div class="d-flex flex-column gap-1">
+                @foreach (var o in XxnOpts())
+                {
+                    var oc = o.Code;
+                    var ov = o;
+                    <button type="button" class="@XxnOptClass(oc)" style="@XxnOptStyle(ov)" disabled="@(ov.Why != null)" @onclick="() => PickXxnOpt(oc)" @key="oc">
+                        <span class="d-block fw-semibold small">@ov.Title</span>
+                        <span class="d-block small text-muted">@ov.Sub</span>
+                        <span class="d-block small text-muted fst-italic">@XxnOptWhyText(ov)</span>
+                    </button>
+                }
+            </div>
+            <div class="small text-muted mt-1">@(XxnA ? "3a có sửa: ghi giờ sửa ở \"Việc không ra sản phẩm\" như hàng sửa." : "Chiếc XXN không cần ghi giờ ở \"Việc không ra sản phẩm\".")</div>
+        </div>
+        if (XxnATo is string a1To)   // [XXN-3A] a.1
+        {
+            <div class="small p-2 rounded mb-2" style="background:#fef3c7;color:#92400e">@XxnA1Text(a1To)</div>
+        }
+        if ((XxnOk || XxnB || XxnA2) && RepTarget != null && SuaToEff == null)
+        {
+            <div class="small p-2 rounded mb-2" style="background:#e0f2fe;color:#075985">@HandoverForm.RepairTargetText(Row, _group, RepTarget, RepDetect)</div>
+        }
+        if (XxnOk && GiveDefault != null && _qty > 0)
+        {
+            <div class="row g-2 mb-1">
+                <div class="col-6">
+                    <label class="form-label form-label-sm mb-1">Giao đến</label>
+                    <select class="form-select form-select-sm" @onchange="OnSuaToChanged">
+                        @foreach (var g in GiveOptions)
+                        {
+                            <option value="@GiveVal(g)" selected="@(SuaToEff == g)">@GiveLabel(g)</option>
+                        }
+                        <option value="@NoGive" selected="@(SuaToEff == null)">@NoGiveLabel</option>
+                    </select>
+                </div>
+                <div class="col-6">
+                    <label class="form-label form-label-sm mb-1">vào ô</label>
+                    <div class="form-control form-control-sm bg-light">@GiveCellText</div>
+                </div>
+            </div>
+            if (SuaToEff != null)
+            {
+                <div class="small text-muted mb-2">@SuaGiveNote()</div>
+            }
+        }
+    };
+
+    /// <summary>[XXN-3A] Chữ đích a.1 (khung cam dưới mục XXN).</summary>
+    static string XxnA1Text(string to)
+        => $"Sửa xong → phần mềm tự trả {HandoverLedgerService.GroupLabel(to)} (nơi báo lỗi) vào ô \"Hàng sửa trả về chưa đạt\" (nằm ở Tồn hàng lỗi, cùng mã vụ). "
+           + $"Chiếc vẫn là hàng lỗi — {HandoverLedgerService.GroupLabel(to)} xin xác nhận khách hàng (mục XXN: 1 · OK / 2 · NG).";
+
+    /// <summary>[XXN-KH] "Sẽ ghi" của mục XXN.</summary>
+    string XxnWill(string G)
+    {
+        if (_xxnOpt == HandoverForm.XxnNg) return $"Sẽ ghi: phiếu Trả khách hàng lỗi {_qty:0.##} (ra khỏi PO) — khách gửi phôi bù thì Kho bấm \"Nhận phôi bù\".";
+        if (XxnB) return $"Sẽ ghi: XXN KH sau gia công {_qty:0.##} chiếc — không sửa, đi tiếp như hàng mới; mã vụ \"chờ XXN\" tới khi KCS bấm Kết quả XXN.";
+        if (XxnATo is string a1) return $"Sẽ ghi: Sửa xong — chờ XXN {_qty:0.##} chiếc + phiếu phần mềm tự trả {HandoverLedgerService.GroupLabel(a1)} ô Hàng lỗi (cột Hàng sửa trả về chưa đạt), cùng vụ.";   // [XXN-3A] a.1
+        if (XxnA2) return $"Sẽ ghi: Sửa xong — chờ XXN {_qty:0.##} chiếc — đi tiếp như hàng mới; mã vụ \"chờ XXN\" tới khi KCS bấm Kết quả XXN.";   // [XXN-3A] a.2
+        if (!XxnOk) return "Chọn kết quả xin xác nhận khách hàng.";
+        var s = $"Sẽ ghi: XXN KH — khách OK {_qty:0.##} (đi như hàng đã xử lý, không cần ghi giờ sửa)";
+        if (SuaToEff is string d) s += $" + phiếu {G} → {HandoverLedgerService.GroupLabel(d)} ô {(TuMoi ? "Hàng mới" : GiveCellText)} {_qty:0.##}" + (Give?.Cell == HandoverCell.Xl ? ", cùng vụ" : "");
+        return s + ".";
+    }
+
     /// <summary>[N23-SUA-GIAO] Chữ dưới ô "Sửa đạt → giao đến" (mockup TH4: "Gia công đã từng nhận 2 chiếc này → vào Hàng lỗi đã xử lý, làm tiếp từ NC 1. Giao từ ô Hàng lỗi…").</summary>
     string SuaGiveNote()
     {
@@ -970,6 +1101,7 @@
             return Act switch
             {
                 HandoverForm.ASua     => SuaWill(G),   // [N17-KCS-BO][N23-SUA-GIAO][N23-SUA-CHUADAT]
+                HandoverForm.AXxn     => XxnWill(G),   // [XXN-KH]
                 HandoverForm.AHuy     => "Sẽ ghi: phiếu Huỷ hàng lỗi (ra khỏi PO).",
                 HandoverForm.AKhach   => "Sẽ ghi: phiếu Trả khách hàng lỗi (ra khỏi PO).",
                 _                     => $"Sẽ ghi: phiếu {G} → {D}, ô {HandoverCell.Label(ToCellNow)} {_qty:0.##}, cùng vụ."   // [N23-FORM6] chữ theo mockup TH4
@@ -980,6 +1112,7 @@
         {
             HandoverForm.AGiu   => "",
             HandoverForm.ASua   => " + Kết quả sửa (đạt vào thẳng ô đạt)",   // [N17-KCS-BO]
+            HandoverForm.AXxn   => _xxnOpt == HandoverForm.XxnNg ? " + phiếu Trả khách (xin phôi)" : " + " + XxnWill(G).Replace("Sẽ ghi: ", "").TrimEnd('.'),   // [XXN-KH]
             HandoverForm.AHuy   => " + phiếu Huỷ",
             HandoverForm.AKhach => " + phiếu Trả khách",
             _                   => (ToCellNow is HandoverCell.Xl or HandoverCell.Moi ? " + phiếu trả hàng đã sửa " : " + phiếu giao hàng lỗi ") + $"{G} → {D}"
@@ -1053,6 +1186,7 @@
         _action = code;
         _to = ""; _toCell = ""; _toNc = ""; _ncNext = ""; _ncReason = ""; _showOpt = false; _suaTo = "";
         _qty = code == HandoverForm.ASua ? 0 : Have; _pass = 0; _fail = 0;
+        _xxnOpt = "";   // [XXN-KH]
         ClearError();
     }
 
@@ -1072,6 +1206,7 @@
         _to = ""; _toCell = ""; _toNc = ""; _qty = 0; _pass = 0; _fail = 0;
         _ncNext = ""; _ncReason = ""; _catId = null; _showOpt = false; _suaTo = "";
         _buPick = "";   // [N19-BU-VU]
+        _xxnOpt = "";   // [XXN-KH]
         ClearError();
     }
 
@@ -1107,14 +1242,15 @@
             KhPlanDetailId = detailId, Group = _group, UserId = UserId, Kind = _posTot ? HandoverForm.Tot : _kind, Pos = _pos,   // [N23-FORM6] hàng đã sửa chờ trả: sổ để ở danh sách Hàng tốt
             CaseId = IsHeld ? _caseId : IsBuVu ? _buVu : null,   // [N19-BU-VU] Kho phôi còn: "Bù cho mã vụ"
             Prev = PrevOn || IsTaroPhoi, Cause = IsTaroPhoi ? "KHACH" : PrevOn ? EffCause : null,   // [CAUSE-BAT-BUOC] (rà Thấp 1) · [KTT-PHOILOI] phôi lỗi
-            Action = Act,
+            Action = IsXxn && _xxnOpt == HandoverForm.XxnNg ? HandoverForm.AKhach : Act,   // [XXN-KH] 2 · NG = Trả khách xin phôi (chứng từ đã có)
+            XxnOpt = IsXxn && _xxnOpt != HandoverForm.XxnNg ? _xxnOpt : null,
             ToGroup = IsGiao ? Dest : null,
             Purpose = IsNho || IsTra ? EffPurpose : null,   // [N23-FORM6] theo nút (máy chủ: TRA → ô Hàng lỗi, NHO → ô Hàng sửa; Kho lỗi mới luôn ô Hàng sửa như cũ)
             ToCell = string.IsNullOrEmpty(_toCell) || KhoTaro || IsTaroPhoi || IsBuVu ? null : _toCell,   // [N19-BU-VU] ô cố định   // [KHO-TARO-THANG][KTT-PHOILOI] ô nhận cố định (ô chọn bị ẩn) — không gửi ô chọn từ trước khi đổi nhóm (rà độc lập Gói 18 Thấp 1)
             ToNC = CaseToGc ? (NcOpts.Count == 0 || string.IsNullOrEmpty(_ncNext) ? null : _ncNext)   // [K2] "" = mặc định của vụ (máy chủ tự điền)
                  : NeedToNc && !string.IsNullOrEmpty(_toNc) ? _toNc : null,
             Qty = IsSua ? 0 : _qty, Pass = IsSua ? _pass : 0, Fail = IsSua ? SuaFailSent : 0,
-            SuaTo = IsSua ? SuaToEff : null, SuaFailTra = IsSua && Pos?.HeldCell == HandoverCell.Sua,   // [N23-SUA-GIAO][N23-SUA-CHUADAT]
+            SuaTo = IsSua || XxnOk ? SuaToEff : null, SuaFailTra = IsSua && Pos?.HeldCell == HandoverCell.Sua,   // [N23-SUA-GIAO][N23-SUA-CHUADAT]
             NcNext = !NcForSua || NcOpts.Count == 0 || string.IsNullOrEmpty(_ncNext) ? null : _ncNext,
             NcReason = NcEarlier ? _ncReason : null,
             CatId = NeedCat ? _catId : null,

@@ -148,7 +148,7 @@ async def main():
         m = await open_form(pg, "Gia công")
         await click(m, pg, "Hàng lỗi"); await click(m, pg, "Đang giữ ở ô Hàng sửa")
         bt = await btn_texts(m)
-        ok(not any(x.startswith(("Trả lại nơi gửi", "Sửa xong, trả nơi gửi")) for x in bt) and any(x == "Sửa tại bộ phận mình / XXN KH" for x in bt),
+        ok(not any(x.startswith(("Trả lại nơi gửi", "Sửa xong, trả nơi gửi")) for x in bt) and any(x == "Sửa tại bộ phận mình" for x in bt),
            "D51 ô Hàng sửa: 6 nút, không còn 'Trả lại nơi gửi' / 'Sửa xong, trả nơi gửi'", bt)
         await click(m, pg, "Sửa tại bộ phận mình")
         nums = m.locator("input[type=number]")

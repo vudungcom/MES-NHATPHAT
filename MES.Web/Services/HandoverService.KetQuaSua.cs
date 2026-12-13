@@ -30,6 +30,8 @@ namespace MES.Web.Services
         public decimal   QtyFail       { get; set; }
         public string?   ToNC          { get; set; }
         public string?   Notes         { get; set; }
+        /// <summary>[XXN-KH 2026-12-13] Loại lần bấm (HandoverRepairKind) — null = sửa.</summary>
+        public string?   Kind          { get; set; }
         public int       CreatedBy     { get; set; }
         public string    CreatedByName { get; set; } = string.Empty;
         public DateTime  CreatedAt     { get; set; }
@@ -109,10 +111,32 @@ namespace MES.Web.Services
             int khPlanDetailId, string groupCode, string sourceCell, long? ngCaseId,
             decimal qtyPass, decimal qtyFail, string? toNC, string? notes, int userId,
             string? ncReason = null,
-            FormTx? ftx = null)   // [GN-FORM1] chạy trong giao dịch của form "Giao / xử lý hàng" (đã khoá PO; K5 + Commit ở SaveFormAsync)
+            FormTx? ftx = null,   // [GN-FORM1] chạy trong giao dịch của form "Giao / xử lý hàng" (đã khoá PO; K5 + Commit ở SaveFormAsync)
+            string? kind = null)  // [XXN-KH 2026-12-13] null = sửa · HandoverRepairKind.Xxn / XxnCho = mục XXN khách hàng
         {
             toNC = HandoverLedgerService.TrimCode(toNC);   // [WTS-MA-TRIM]
             if (!HandoverLedgerService.GroupCodes.Contains(groupCode)) return (false, "Mã nhóm không hợp lệ.");
+            // [XXN-KH 2026-12-13] Mục "Xin xác nhận KH (XXN)" (tách khỏi nút "Sửa tại bộ phận mình"): 1 OK = đi như sửa đạt (Kind XXN) · 3b chỉ XXN sau gia công
+            //   = chiếc đi tiếp như hàng mới, vụ "chờ XXN" (Kind XXNCHO). Không có số chưa đạt. "Sửa xong — chờ XXN" (SUACHO) chờ khách tích lại Câu 8.1.
+            //   Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09 Câu hỏi 8 (8.2–8.4 A).
+            // [XXN-3A 2026-12-13] + 3a "Sửa xong — chờ XXN" (SUACHO): ô Hàng sửa (a.1) = số "chưa đạt" + phiếu tự trả nơi báo lỗi (HandoverService.GiaoXuLy);
+            //   ô Hàng lỗi của mình (a.2) = như 3b. Nguồn: KHÁCH 13/12 14:36; HÙNG 13/12 14:41.
+            bool suaA1 = kind == HandoverRepairKind.SuaCho && sourceCell == HandoverCell.Sua;
+            if (kind != null)
+            {
+                if (kind is not (HandoverRepairKind.Xxn or HandoverRepairKind.XxnCho or HandoverRepairKind.SuaCho))
+                    return (false, "Loại lần bấm XXN không hợp lệ.");
+                if (suaA1)
+                {
+                    if (qtyPass != 0) return (false, XxnSuaA1Msg);
+                }
+                else
+                {
+                    if (qtyFail != 0) return (false, "Xin xác nhận khách hàng: không có số chưa đạt — khách không nhận thì chọn \"2 · NG — trả khách xin phôi\".");
+                    if (HandoverRepairKind.IsCho(kind) && (sourceCell != HandoverCell.Loi || !XxnChoGroup(groupCode)))
+                        return (false, XxnChoGroupMsg);
+                }
+            }
             var deny = await DenyGroupAsync(userId, groupCode, "ghi Kết quả sửa");
             if (deny != null) return (false, deny);
             if (sourceCell is not (HandoverCell.Sua or HandoverCell.Loi))
@@ -150,6 +174,12 @@ namespace MES.Web.Services
             //   → "@XONG" (KCS xác nhận: nơi phát hiện = Đã làm; nhóm đứng trước nơi phát hiện = Tồn hàng lỗi đã xử lý); Gia công làm hỏng ở NC k → "@OK" (xong NC k).
             //   Workflow ON: không chọn khác đích (không làm lại NC trước); OFF: vẫn cho chọn NC như cũ (K2, lùi + lý do).
             //   Nguồn: KHÁCH 10/11 vòng 1 (hỏi lại 2.2 A, hỏi tiếp 2.1 A); HÙNG 10/11 19:22 OK thiết kế Gói 15.
+            // [XXN-KH] 3b chỉ cho chiếc bộ phận mình phát hiện (đi tiếp như hàng mới ở chính bộ phận mình) — vụ bộ phận khác phát hiện: XXN ở nơi phát hiện.
+            if (HandoverRepairKind.IsCho(kind) && !suaA1
+                && (ngCaseId is not long xc || !row.Cases.TryGetValue(xc, out var xcs) || xcs.DetectGroup != groupCode || xcs.IsLamHo))
+                return (false, XxnChoCaseMsg);
+            if (suaA1 && XxnSuaA1Why(row, ngCaseId, groupCode) is string a1Why)   // [XXN-3A] a.1: vụ có nơi báo lỗi là bộ phận khác, không phải vụ làm hộ
+                return (false, "3a · Sửa xong — chờ XXN: " + a1Why + ".");
             var tgt = qtyPass > 0 ? HandoverForm.RepairTarget(row, ngCaseId ?? 0, groupCode) : null;
             bool markOk = false;
             if (groupCode != "GC" || qtyPass <= 0)
@@ -206,6 +236,7 @@ namespace MES.Web.Services
                 QtyFail        = qtyFail,
                 ToNC           = toNC,
                 Notes          = notes,
+                Kind           = kind,   // [XXN-KH]
                 CreatedBy      = userId,
                 CreatedAt      = nowRep,
             };
@@ -320,6 +351,15 @@ namespace MES.Web.Services
             var before = beforeIn == null ? null : HandoverLedgerService.Compute(beforeIn);
             var rep = await _db.HandoverRepairResults.FirstOrDefaultAsync(x => x.HandoverRepairResultId == repairId && !x.IsVoided);
             if (rep == null) return (false, "Kết quả sửa không tồn tại hoặc đã huỷ.");
+            // [XXN-KH 2026-12-13] "chỉ XXN sau gia công" mà KCS đã bấm Kết quả XXN cho chiếc đó: huỷ Kết quả XXN trước (cả Workflow OFF — như trần bù).
+            // [XXN-KH rà độc lập T2] tính thử sổ bỏ lần bấm này: chờ XXN âm ở cuối HOẶC theo thứ tự thời gian (KCS đã bấm cho chiếc của lần này, dù sau đó có chiếc 3b khác)
+            if (HandoverRepairKind.IsCho(rep.Kind) && rep.SourceCell == HandoverCell.Loi && beforeIn != null && before != null && rep.NgCaseId is long xv && before.Cases.TryGetValue(xv, out var xcs)
+                && XxnVoidNeg(beforeIn, repairId, xv))
+            {
+                _db.ChangeTracker.Clear();
+                return (false, $"Không huỷ được Kết quả sửa #{repairId} (XXN KH sau gia công): KCS đã bấm Kết quả XXN cho {xcs.No} ({xcs.XxnOk + xcs.XxnNg:0.##} chiếc), "
+                             + $"huỷ lần này thì chờ XXN thiếu (KCS đã bấm cho chiếc của lần này). Huỷ Kết quả XXN của KCS trước (Lịch sử phiếu) rồi thử lại.");
+            }
             var liveChecks = await _db.HandoverRepairChecks.Where(c => c.HandoverRepairResultId == repairId && !c.IsVoided).ToListAsync();
             // [N17-KCS-BO 2026-11-23] dòng tự xác nhận huỷ cùng Kết quả sửa; lần KCS bấm thật (chứng từ cũ) vẫn phải huỷ trước như cũ
             var autoChecks = liveChecks.Where(c => IsAutoCheck(c.CheckedBy, rep.CreatedBy, c.Notes)).ToList();
@@ -425,6 +465,7 @@ namespace MES.Web.Services
                 {
                     Id = x.HandoverRepairResultId, KhPlanDetailId = x.KhPlanDetailId, GroupCode = x.GroupCode, SourceCell = x.SourceCell,
                     NgCaseId = x.NgCaseId, QtyPass = x.QtyPass, QtyFail = x.QtyFail, ToNC = x.ToNC, Notes = x.Notes,
+                    Kind = x.Kind,   // [XXN-KH]
                     CreatedBy = x.CreatedBy,
                     CreatedByName = x.CreatedByUser != null ? (x.CreatedByUser.FullName ?? x.CreatedByUser.Username) : "",
                     CreatedAt = x.CreatedAt, IsVoided = x.IsVoided, VoidReason = x.VoidReason,
@@ -462,6 +503,175 @@ namespace MES.Web.Services
                     : "Hàng lỗi cũ (chưa có mã vụ)";
             return list;
         }
+
+        // =====================================================================
+        // [XXN-KH 2026-12-13] KẾT QUẢ XXN (KCS kết thúc xin xác nhận khách hàng cho chiếc "chờ XXN")
+        //   Nguồn: HÙNG 12/12 16:06 (tách mục XXN: 3 lựa chọn, 3 = XXN sau gia công); KHÁCH 12/12 20:09 Câu hỏi 8: 8.3 A (NG cuối công đoạn → hàng lỗi ở KCS
+        //   cùng mã vụ → KCS trả khách xin phôi), 8.4 A (chỉ KCS bấm "Kết quả XXN"). Bảng HandoverXxn (SQL 28).
+        //   OK = khép mã vụ (chờ XXN → đã xử lý), không đổi số hàng. NG = chiếc thành hàng lỗi ở ô Hàng lỗi của KCS, cùng vụ — lấy từ Chưa kiểm / Đã kiểm xong chưa giao.
+        //   Trần: ≤ chờ XXN của vụ (cả Workflow OFF — như trần bù); NG còn ≤ ô KCS chọn (ON; OFF theo luật N7: K5 không chặn). Khoá PO + K5, giờ máy chủ, chỉ ghi thêm.
+        // =====================================================================
+        /// <summary>[XXN-KH rà độc lập T2] Bỏ Kết quả sửa <paramref name="repairId"/> thì chờ XXN của vụ có âm (cuối hoặc theo thời gian) không — chặn cả Workflow OFF.</summary>
+        static bool XxnVoidNeg(LedgerInput beforeIn, long repairId, long vu)
+        {
+            var sim = beforeIn.ShallowCopy();
+            sim.Repairs = beforeIn.Repairs.Where(r => r.Id != repairId).ToList();
+            var a = HandoverLedgerService.Compute(sim);
+            return a.Cases.TryGetValue(vu, out var c) && Math.Min(c.ChoXxn, c.MinChoXxn) < 0;
+        }
+
+        /// <summary>[XXN-KH] Nhóm bấm Kết quả XXN (8.4 A).</summary>
+        public const string XxnGroup = "KCS";
+        /// <summary>[XXN-3A 2026-12-13] a.1 ô Hàng sửa: chỉ nhập Số lượng sửa xong (không có số đạt — chiếc vẫn là hàng lỗi tới khi KCS XXN).</summary>
+        public const string XxnSuaA1Msg = "3a · Sửa xong — chờ XXN: chỉ nhập Số lượng sửa xong (chiếc vẫn là hàng lỗi, chưa tính sửa đạt).";
+        /// <summary>[XXN-3A] a.1 (ô Hàng sửa) dùng được với vụ này không: null = được (chiếc tự trả nơi báo lỗi), còn lại = lý do.</summary>
+        public static string? XxnSuaA1Why(LedgerRow row, long? caseId, string g)
+        {
+            if (caseId is not long v || v <= 0 || !row.Cases.TryGetValue(v, out var c)) return "chọn mã vụ (hàng lỗi cũ chưa có mã vụ không XXN được)";
+            if (c.IsLamHo) return $"{c.LamHoTen} (chiếc của chuỗi Gia công) — không tự trả nơi báo lỗi; theo luật làm hộ: Gia công sửa tại bộ phận mình hoặc XXN chọn 1 / 2";
+            if (string.IsNullOrEmpty(c.DetectGroup) || !HandoverLedgerService.GroupCodes.Contains(c.DetectGroup)) return "vụ chưa ghi nơi báo lỗi";
+            if (c.DetectGroup == g) return "nơi báo lỗi là chính bộ phận mình (vụ mình phát hiện: XXN ở ô Hàng lỗi)";
+            return null;
+        }
+        public const string XxnChoGroupMsg = "\"3b · XXN sau gia công — không sửa\" chỉ cho Gia công / HTSP (chiếc lấy từ ô Hàng lỗi của mình, đi tiếp như hàng mới; KCS XXN ở cuối công đoạn).";
+        public const string XxnChoCaseMsg = "\"3b · XXN sau gia công — không sửa\" chỉ cho chiếc bộ phận mình phát hiện lỗi (đi tiếp như hàng mới ở chính bộ phận mình). Chiếc bộ phận khác phát hiện: XXN ở nơi phát hiện (mục 1 / 2) hoặc trả về.";
+        /// <summary>[XXN-KH] 3b "XXN sau gia công — không sửa": bộ phận đứng trước KCS (Gia công, HTSP).</summary>
+        public static bool XxnChoGroup(string g) => g is "GC" or "HTSP";
+
+        /// <summary>[XXN-KH] Huỷ Kết quả XXN: người bấm, hoặc người có quyền Sửa nhóm KCS.</summary>
+        public static bool CanVoidXxn(int createdBy, int userId, IReadOnlyCollection<string> editGroups)
+            => createdBy == userId || editGroups.Contains(XxnGroup);
+
+        /// <summary>[XXN-KH] Trần Kết quả XXN của 1 vụ (cùng hàm trang + máy chủ): ≤ chờ XXN; NG còn ≤ ô KCS (Chưa kiểm / Đã kiểm xong chưa giao) khi Workflow ON.</summary>
+        public static (decimal Max, string Why) XxnCap(LedgerRow row, long caseId, string kind, string? source)
+        {
+            if (!row.Cases.TryGetValue(caseId, out var cs) || cs.ChoXxn <= 0) return (0, $"{NgCaseNo.Format(caseId)} không có chiếc chờ XXN");
+            if (kind != HandoverRepairKind.KqNg) return (cs.ChoXxn, $"chờ XXN {cs.ChoXxn:0.##}");
+            if (!row.Groups.ContainsKey(XxnGroup)) return (0, "PO không có công đoạn KCS");
+            var g = row.G(XxnGroup);
+            var cell = source == HandoverRepairKind.SrcChua ? g.ChuaLam : source == HandoverRepairKind.SrcDa ? g.ConGiao : 0m;
+            var cellTxt = source == HandoverRepairKind.SrcChua ? $"KCS chưa kiểm {g.ChuaLam:0.##}" : source == HandoverRepairKind.SrcDa ? $"KCS đã kiểm xong chưa giao {g.ConGiao:0.##}" : "chọn chiếc đang ở đâu";
+            if (!row.ApplyWorkflow) return (cs.ChoXxn, $"chờ XXN {cs.ChoXxn:0.##} · {cellTxt} (Workflow tắt: không chặn theo ô)");
+            return (Math.Max(0, Math.Min(cs.ChoXxn, cell)), $"chờ XXN {cs.ChoXxn:0.##} · {cellTxt}");
+        }
+
+        public Task<(bool Ok, string Error)> SaveXxnResultAsync(int khPlanDetailId, long caseId, string kind, decimal qty, string? source, string? notes, int userId)
+            => RetryDeadlockAsync(() => SaveXxnResultOnceAsync(khPlanDetailId, caseId, kind, qty, source, notes, userId));
+
+        private async Task<(bool Ok, string Error)> SaveXxnResultOnceAsync(int khPlanDetailId, long caseId, string kind, decimal qty, string? source, string? notes, int userId)
+        {
+            if (kind is not (HandoverRepairKind.KqOk or HandoverRepairKind.KqNg)) return (false, "Chọn kết quả XXN: OK (khách nhận) hoặc NG (khách không nhận).");
+            if (qty <= 0) return (false, "Số lượng phải lớn hơn 0.");
+            if (QtyRule.CheckWhole(qty) is string eWhole) return (false, eWhole);
+            if (kind == HandoverRepairKind.KqNg && source is not (HandoverRepairKind.SrcChua or HandoverRepairKind.SrcDa))
+                return (false, "Khách NG: chọn chiếc đang ở đâu — Chưa kiểm hay Đã kiểm xong chưa giao.");
+            if (kind == HandoverRepairKind.KqOk) source = null;
+            var deny = await DenyGroupAsync(userId, XxnGroup, "bấm Kết quả XXN (chỉ KCS — khách chốt Câu hỏi 8.4)");
+            if (deny != null) return (false, deny);
+            notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+            if (notes != null && notes.Length > 500) notes = notes[..500];
+
+            using var trx = await _db.Database.BeginTransactionAsync();
+            var lockErr = await LockPoAsync(khPlanDetailId);
+            if (lockErr != null) return (false, lockErr);
+            var before = await new HandoverLedgerService(_db).GetLedgerForDetailAsync(khPlanDetailId);
+            if (before == null) return (false, "Không tìm thấy PO.");
+            if (caseId <= 0 || !before.Cases.ContainsKey(caseId)) return (false, $"{NgCaseNo.Format(Math.Max(0, caseId))} không thuộc PO này.");
+            var (max, why) = XxnCap(before, caseId, kind, source);
+            if (qty > max) return (false, $"Kết quả XXN: tối đa {max:0.##} ({why}). Không thể ghi {qty:0.##}.");
+            _db.HandoverXxns.Add(new HandoverXxn
+            {
+                KhPlanDetailId = khPlanDetailId,
+                NgCaseId       = caseId,
+                GroupCode      = XxnGroup,
+                Kind           = kind,
+                Qty            = qty,
+                SourceCell     = source,
+                Notes          = notes,
+                CreatedBy      = userId,
+                CreatedAt      = DateTime.Now,
+            });
+            await _db.SaveChangesAsync();
+            var k5 = await CheckNoNewNegativeAsync(khPlanDetailId, before);   // [K5]
+            if (k5 != null) { _db.ChangeTracker.Clear(); return (false, k5); }
+            await trx.CommitAsync();
+            HandoverChangeNotifier.Notify(khPlanDetailId);
+            _db.ChangeTracker.Clear();
+            return (true, string.Empty);
+        }
+
+        public Task<(bool Ok, string Error)> VoidXxnResultAsync(long xxnId, string voidReason, int userId)
+            => RetryDeadlockAsync(() => VoidXxnResultOnceAsync(xxnId, voidReason, userId));
+
+        private async Task<(bool Ok, string Error)> VoidXxnResultOnceAsync(long xxnId, string voidReason, int userId)
+        {
+            if (string.IsNullOrWhiteSpace(voidReason) || voidReason.Trim().Length < 3)
+                return (false, "Lý do huỷ phải có ít nhất 3 ký tự.");
+            var head = await _db.HandoverXxns.AsNoTracking().Where(x => x.HandoverXxnId == xxnId && !x.IsVoided)
+                .Select(x => new { x.KhPlanDetailId, x.CreatedBy }).FirstOrDefaultAsync();
+            if (head == null) return (false, "Kết quả XXN không tồn tại hoặc đã huỷ.");
+            var rights = await VoidRightsAsync(userId);
+            if (rights == null) return (false, VoidInactiveMsg);
+            if (!CanVoidXxn(head.CreatedBy, userId, rights))
+                return (false, "Chỉ người đã bấm hoặc nhóm KCS mới huỷ được Kết quả XXN này.");
+
+            using var trx = await _db.Database.BeginTransactionAsync();
+            var lockErr = await LockPoAsync(head.KhPlanDetailId);
+            if (lockErr != null) return (false, lockErr);
+            var beforeIn = await new HandoverLedgerService(_db).GetInputForDetailAsync(head.KhPlanDetailId);
+            var before = beforeIn == null ? null : HandoverLedgerService.Compute(beforeIn);
+            var x = await _db.HandoverXxns.FirstOrDefaultAsync(r => r.HandoverXxnId == xxnId && !r.IsVoided);
+            if (x == null) return (false, "Kết quả XXN không tồn tại hoặc đã huỷ.");
+            x.IsVoided   = true;
+            x.VoidReason = voidReason.Trim().Length > 200 ? voidReason.Trim()[..200] : voidReason.Trim();
+            x.VoidedBy   = userId;
+            x.VoidedAt   = DateTime.Now;
+            await _db.SaveChangesAsync();
+            if (before != null)
+            {
+                var k5 = await CheckNoNewNegativeAsync(head.KhPlanDetailId, before, beforeIn);   // [K5] chiếc NG đã trả khách / huỷ thì không huỷ được
+                if (k5 != null) { _db.ChangeTracker.Clear(); return (false, k5 + $" Huỷ phiếu đã lấy chiếc này (vd Trả khách) trước rồi huỷ Kết quả XXN #{xxnId}."); }
+            }
+            await trx.CommitAsync();
+            HandoverChangeNotifier.Notify(head.KhPlanDetailId);
+            _db.ChangeTracker.Clear();
+            return (true, string.Empty);
+        }
+
+        /// <summary>[XXN-KH] 1 lần Kết quả XXN cho Lịch sử phiếu.</summary>
+        public class HandoverXxnItem
+        {
+            public long      Id            { get; set; }
+            public long      NgCaseId      { get; set; }
+            public string    Kind          { get; set; } = "";
+            public decimal   Qty           { get; set; }
+            public string?   SourceCell    { get; set; }
+            public string?   Notes         { get; set; }
+            public int       CreatedBy     { get; set; }
+            public string    CreatedByName { get; set; } = "";
+            public DateTime  CreatedAt     { get; set; }
+            public bool      IsVoided      { get; set; }
+            public string?   VoidReason    { get; set; }
+            public string    VoidedByName  { get; set; } = "";
+            public DateTime? VoidedAt      { get; set; }
+            public string    Text => (Kind == HandoverRepairKind.KqOk ? $"Kết quả XXN · khách OK {Qty:0.##} (khép mã vụ)"
+                                       : $"Kết quả XXN · khách NG {Qty:0.##} → ô Hàng lỗi KCS (lấy từ {(SourceCell == HandoverRepairKind.SrcChua ? "hàng chưa kiểm" : "hàng đã kiểm xong chưa giao")})")
+                                      + $" · {NgCaseNo.Format(NgCaseId)}";
+        }
+
+        public async Task<List<HandoverXxnItem>> GetXxnsAsync(int khPlanDetailId)
+            => await _db.HandoverXxns.AsNoTracking()
+                .Where(x => x.KhPlanDetailId == khPlanDetailId)
+                .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.HandoverXxnId)
+                .Select(x => new HandoverXxnItem
+                {
+                    Id = x.HandoverXxnId, NgCaseId = x.NgCaseId, Kind = x.Kind, Qty = x.Qty, SourceCell = x.SourceCell, Notes = x.Notes,
+                    CreatedBy = x.CreatedBy, CreatedByName = x.CreatedByUser != null ? (x.CreatedByUser.FullName ?? x.CreatedByUser.Username) : "",
+                    CreatedAt = x.CreatedAt, IsVoided = x.IsVoided, VoidReason = x.VoidReason,
+                    VoidedByName = x.VoidedByUser != null ? (x.VoidedByUser.FullName ?? x.VoidedByUser.Username) : "",
+                    VoidedAt = x.VoidedAt
+                })
+                .ToListAsync();
 
         /// <summary>[GC-SUA-TAI-CHO] Số Kết quả sửa còn chờ KCS xác nhận theo PO (số trên nút Nhận của người có quyền KCS).</summary>
         public async Task<Dictionary<int, int>> GetRepairPendingCountPerDetailAsync(IEnumerable<int> detailIds)

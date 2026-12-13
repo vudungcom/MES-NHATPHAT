@@ -89,6 +89,19 @@ public static class RangBuocCore
         // ── [ACT-SL-VU 2026-12-12] WorkerActivityLogs.Qty (SQL 27): việc chung / dòng cũ NULL, giờ sửa có PO + vụ số nguyên ≥ 1 (WtsSaveService chặn ≤ 0 + số lẻ) ──
         A("CK_WorkerActivityLogs_Qty", "Qty", null, "việc chung / dòng cũ");
         A("CK_WorkerActivityLogs_Qty", "Qty", 1, "WtsSaveService [ACT-SL-VU] (số nguyên ≥ 1)");
+        // ── [XXN-KH 2026-12-13] SQL 28: HandoverRepairResults.Kind (NULL = sửa + loại mục XXN) + bảng HandoverXxn (Kết quả XXN của KCS) ──
+        A("CK_HandoverRepairResults_Kind", "Kind", null, "sửa thường / dòng cũ");
+        foreach (var k in new[] { MES.Web.Data.Entities.HandoverRepairKind.Xxn, MES.Web.Data.Entities.HandoverRepairKind.XxnCho, MES.Web.Data.Entities.HandoverRepairKind.SuaCho })
+            A("CK_HandoverRepairResults_Kind", "Kind", k, "HandoverRepairKind (mục XXN)");
+        A("CK_HandoverXxn_Group", "GroupCode", HandoverService.XxnGroup, "HandoverService.XxnGroup (8.4 A chỉ KCS)");
+        foreach (var k in new[] { MES.Web.Data.Entities.HandoverRepairKind.KqCho, MES.Web.Data.Entities.HandoverRepairKind.KqOk, MES.Web.Data.Entities.HandoverRepairKind.KqNg })
+            A("CK_HandoverXxn_Kind", "Kind", k, "HandoverRepairKind (Kết quả XXN)");
+        A("CK_HandoverXxn_Qty", "Qty", 1, "SaveXxnResultAsync (số nguyên ≥ 1)");
+        foreach (var c in new object?[] { null, MES.Web.Data.Entities.HandoverRepairKind.SrcChua, MES.Web.Data.Entities.HandoverRepairKind.SrcDa })
+            A("CK_HandoverXxn_Source", "SourceCell", c, "HandoverRepairKind.SrcChua / SrcDa (NG) · NULL (OK)");
+        A2("CK_HandoverXxn_SourceNg", "Kind", "SourceCell", MES.Web.Data.Entities.HandoverRepairKind.KqOk, null, "OK: không có ô");
+        foreach (var c in new[] { MES.Web.Data.Entities.HandoverRepairKind.SrcChua, MES.Web.Data.Entities.HandoverRepairKind.SrcDa })
+            A2("CK_HandoverXxn_SourceNg", "Kind", "SourceCell", MES.Web.Data.Entities.HandoverRepairKind.KqNg, c, "NG: Chưa kiểm / Đã kiểm xong");
         return l;
     }
 

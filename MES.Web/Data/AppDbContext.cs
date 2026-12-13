@@ -96,7 +96,8 @@ public DbSet<KhPlanRouteSnapshotMachiningTiming> KhPlanRouteSnapshotMachiningTim
     public DbSet<StandardWtsTaskGop> StandardWtsTaskGops => Set<StandardWtsTaskGop>();                       // [TARO-3T-GOP 2026-11-06] mã gộp WTS tiêu chuẩn (SQL 07)
     public DbSet<KhPlanRouteSnapshotWtsGop> KhPlanRouteSnapshotWtsGops => Set<KhPlanRouteSnapshotWtsGop>();   // [TARO-3T-GOP 2026-11-06] mã gộp chụp vào PO (SQL 07)
     public DbSet<HandoverTxClose> HandoverTxCloses => Set<HandoverTxClose>();                 // [K5-CLOSE-NHIEU 2026-11-06] mỗi lần huỷ phần chưa nhận 1 dòng (SQL 10)
-    public DbSet<HandoverReplacement> HandoverReplacements => Set<HandoverReplacement>();     // [KHACH-GUI-LAI 2026-11-11] khách gửi bù phôi cho lần lỗi đã trả khách / huỷ (SQL 15_KHBU)
+    public DbSet<HandoverXxn> HandoverXxns => Set<HandoverXxn>();   // [XXN-KH 2026-12-13] KCS kết thúc XXN khách hàng (SQL 28_XXN)
+    public DbSet<HandoverReplacement> HandoverReplacements => Set<HandoverReplacement>();    // [KHACH-GUI-LAI 2026-11-11] khách gửi bù phôi cho lần lỗi đã trả khách / huỷ (SQL 15_KHBU)
     // [DS-LOI][VULOI 2026-10-28] Danh mục lỗi + vụ lỗi (nhãn, không lưu số)
     public DbSet<NgCategory> NgCategories => Set<NgCategory>();
     public DbSet<NgCategoryChangeLog> NgCategoryChangeLogs => Set<NgCategoryChangeLog>();
@@ -685,6 +686,26 @@ public DbSet<KhPlanRouteSnapshotMachiningTiming> KhPlanRouteSnapshotMachiningTim
         mb.Entity<HandoverRepairResult>().Property(x => x.ToNC).HasMaxLength(20);
         mb.Entity<HandoverRepairResult>().Property(x => x.Notes).HasMaxLength(500);
         mb.Entity<HandoverRepairResult>().Property(x => x.VoidReason).HasMaxLength(200);
+        mb.Entity<HandoverRepairResult>().Property(x => x.Kind).HasMaxLength(10);   // [XXN-KH] SQL 28
+        // ==== [XXN-KH 2026-12-13] KCS kết thúc XXN khách hàng (SQL 28_XXN.sql) ====
+        mb.Entity<HandoverXxn>().ToTable("HandoverXxn");
+        mb.Entity<HandoverXxn>().HasKey(x => x.HandoverXxnId);
+        mb.Entity<HandoverXxn>().Property(x => x.GroupCode).HasMaxLength(20).IsRequired();
+        mb.Entity<HandoverXxn>().Property(x => x.Kind).HasMaxLength(10).IsRequired();
+        mb.Entity<HandoverXxn>().Property(x => x.Qty).HasPrecision(10, 2);
+        mb.Entity<HandoverXxn>().Property(x => x.SourceCell).HasMaxLength(10);
+        mb.Entity<HandoverXxn>().Property(x => x.Notes).HasMaxLength(500);
+        mb.Entity<HandoverXxn>().Property(x => x.VoidReason).HasMaxLength(200);
+        mb.Entity<HandoverXxn>().HasIndex(x => new { x.KhPlanDetailId, x.CreatedAt }).HasDatabaseName("IX_HandoverXxn_Detail");
+        mb.Entity<HandoverXxn>().HasIndex(x => x.NgCaseId).HasDatabaseName("IX_HandoverXxn_Case");
+        mb.Entity<HandoverXxn>()
+            .HasOne(x => x.CreatedByUser).WithMany()
+            .HasForeignKey(x => x.CreatedBy)
+            .OnDelete(DeleteBehavior.NoAction);
+        mb.Entity<HandoverXxn>()
+            .HasOne(x => x.VoidedByUser).WithMany()
+            .HasForeignKey(x => x.VoidedBy)
+            .OnDelete(DeleteBehavior.NoAction);
         mb.Entity<HandoverRepairResult>().HasIndex(x => new { x.KhPlanDetailId, x.IsVoided });
         mb.Entity<HandoverRepairResult>()
             .HasOne(x => x.KhPlanDetail).WithMany()

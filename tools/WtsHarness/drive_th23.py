@@ -146,7 +146,7 @@ async def main():
             await m.locator("button.gn-cellbtn", has_text="Hàng lỗi").first.click(); await pg.wait_for_timeout(800)
             rows = [(await x.inner_text()).replace("\n", " ").strip() for x in await m.locator("button.gn-cellbtn").all()]
             await m.locator("button.gn-cellbtn", has_text="Đang giữ ở ô Hàng lỗi — VL").filter(has_text="có 2").first.click(); await pg.wait_for_timeout(900)
-            await m.locator("button.gn-cellbtn", has_text="Sửa tại bộ phận mình / XXN KH").first.click(); await pg.wait_for_timeout(800)
+            await m.locator("button.gn-cellbtn", has_text="Sửa tại bộ phận mình").first.click(); await pg.wait_for_timeout(800)
             x = m.locator("input[type=number]").nth(0); await x.fill("2"); await x.dispatch_event("change"); await pg.wait_for_timeout(700)
             t = await m.inner_text()
             sel = m.locator("select:has(option:text-is('Chưa giao — để ở Đã làm chưa giao'))").first

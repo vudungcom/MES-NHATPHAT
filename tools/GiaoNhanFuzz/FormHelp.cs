@@ -382,7 +382,15 @@ public static class FormHelp
     public static string Docs(AppDbContext db, int id)
         => $"tx{db.HandoverTransactions.List.Count(t => t.KhPlanDetailId == id)} rec{db.HandoverReceives.List.Count(r => r.Transaction != null && r.Transaction.KhPlanDetailId == id)}"
          + $" bl{db.HandoverNgReports.List.Count(b => b.KhPlanDetailId == id)} kq{db.HandoverRepairResults.List.Count(k => k.KhPlanDetailId == id)}"
-         + $" xn{db.HandoverRepairChecks.List.Count} vu{db.NgCases.List.Count(c => c.KhPlanDetailId == id)} wts{db.WtsProductionLogs.List.Count(w => w.KhPlanDetailId == id)}";
+         + $" xn{db.HandoverRepairChecks.List.Count} vu{db.NgCases.List.Count(c => c.KhPlanDetailId == id)} wts{db.WtsProductionLogs.List.Count(w => w.KhPlanDetailId == id)}"
+         + $" xxn{db.HandoverXxns.List.Count(x => x.KhPlanDetailId == id)}";   // [XXN-FUZZ 2026-12-13]
+
+    /// <summary>[XXN-FUZZ 2026-12-13] Chờ XXN của 1 vụ đọc thẳng bảng (đáp án độc lập với sổ): Σ Kết quả sửa loại XXNCHO chưa huỷ (phần đạt có dòng tự xác nhận
+    ///   chưa huỷ) − Σ Kết quả XXN (OK + NG) chưa huỷ.</summary>
+    public static decimal ChoXxnDb(AppDbContext db, int id, long vu)
+        => db.HandoverRepairResults.List.Where(k => k.KhPlanDetailId == id && !k.IsVoided && k.NgCaseId == vu && (k.Kind == HandoverRepairKind.XxnCho || k.Kind == HandoverRepairKind.SuaCho && k.SourceCell == HandoverCell.Loi))   // [XXN-3A] + a.2
+              .Sum(k => db.HandoverRepairChecks.List.Where(c => c.HandoverRepairResultId == k.HandoverRepairResultId && !c.IsVoided).Sum(c => c.QtyOk))
+         - db.HandoverXxns.List.Where(x => x.KhPlanDetailId == id && !x.IsVoided && x.NgCaseId == vu && (x.Kind == HandoverRepairKind.KqOk || x.Kind == HandoverRepairKind.KqNg)).Sum(x => x.Qty);
 
     /// <summary>[N17-KCS-BO 2026-11-23] Ô sổ "nhìn như chứng từ kiểu cũ": bỏ dòng tự xác nhận của các Kết quả sửa mới ghi (Id &gt; minRepId) — đạt về lại
     ///   Chờ KCS. Đáp án độc lập cũ (FormHelp.Build: Kết quả sửa → Chờ KCS + đạt) áp vào góc nhìn này; phần tự xác nhận kiểm riêng (AutoOkCheck)
