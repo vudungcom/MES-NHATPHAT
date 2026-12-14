@@ -133,8 +133,8 @@ namespace MES.Web.Services
                 else
                 {
                     if (qtyFail != 0) return (false, "Xin xác nhận khách hàng: không có số chưa đạt — khách không nhận thì chọn \"2 · NG — trả khách xin phôi\".");
-                    if (HandoverRepairKind.IsCho(kind) && (sourceCell != HandoverCell.Loi || !XxnChoGroup(groupCode)))
-                        return (false, XxnChoGroupMsg);
+                    if (HandoverRepairKind.IsCho(kind) && (sourceCell != HandoverCell.Loi || !XxnChoGroupOf(kind, groupCode)))   // [XXN-KHO] 3b + Kho
+                        return (false, XxnChoGroupMsgOf(kind));
                 }
             }
             var deny = await DenyGroupAsync(userId, groupCode, "ghi Kết quả sửa");
@@ -533,10 +533,17 @@ namespace MES.Web.Services
             if (c.DetectGroup == g) return "nơi báo lỗi là chính bộ phận mình (vụ mình phát hiện: XXN ở ô Hàng lỗi)";
             return null;
         }
-        public const string XxnChoGroupMsg = "\"3b · XXN sau gia công — không sửa\" chỉ cho Gia công / HTSP (chiếc lấy từ ô Hàng lỗi của mình, đi tiếp như hàng mới; KCS XXN ở cuối công đoạn).";
+        public const string XxnChoGroupMsg = "\"3b · XXN sau gia công — không sửa\" chỉ cho Kho / Gia công / HTSP (chiếc lấy từ ô Hàng lỗi của mình, đi tiếp như hàng mới; KCS XXN ở cuối công đoạn).";
         public const string XxnChoCaseMsg = "\"3b · XXN sau gia công — không sửa\" chỉ cho chiếc bộ phận mình phát hiện lỗi (đi tiếp như hàng mới ở chính bộ phận mình). Chiếc bộ phận khác phát hiện: XXN ở nơi phát hiện (mục 1 / 2) hoặc trả về.";
         /// <summary>[XXN-KH] 3b "XXN sau gia công — không sửa": bộ phận đứng trước KCS (Gia công, HTSP).</summary>
         public static bool XxnChoGroup(string g) => g is "GC" or "HTSP";
+        /// <summary>[XXN-KHO 2026-12-14] 3b "XXN sau gia công — không sửa": Kho, Gia công, HTSP (chiếc mình phát hiện, đi tiếp như hàng mới).
+        ///   3a lỗi mới (a.2 — sửa xong đi tiếp) vẫn chỉ Gia công / HTSP (<see cref="XxnChoGroup"/>). Nguồn: KHÁCH 14/12 14:33 (ô 3 mockup 13/12 "áp dụng cho cả kho"); HÙNG 14/12 14:36.</summary>
+        public static bool XxnSauBGroup(string g) => g is "KHO" or "GC" or "HTSP";
+        /// <summary>[XXN-KHO] Nhóm được chọn loại "chờ XXN" theo loại: 3b (XXNCHO) Kho / Gia công / HTSP · 3a ở ô Hàng lỗi (SUACHO a.2) Gia công / HTSP.</summary>
+        public static bool XxnChoGroupOf(string? kind, string g) => kind == HandoverRepairKind.XxnCho ? XxnSauBGroup(g) : XxnChoGroup(g);
+        public static string XxnChoGroupMsgOf(string? kind) => kind == HandoverRepairKind.XxnCho ? XxnChoGroupMsg : XxnSauAGroupMsg;
+        public const string XxnSauAGroupMsg = "\"3a · Sửa xong rồi XXN\" với chiếc mình phát hiện lỗi (sửa xong đi tiếp như hàng mới) chỉ cho Gia công / HTSP; chiếc bộ phận khác gửi sửa (ô Hàng sửa) thì phần mềm tự trả nơi báo lỗi.";
 
         /// <summary>[XXN-KH] Huỷ Kết quả XXN: người bấm, hoặc người có quyền Sửa nhóm KCS.</summary>
         public static bool CanVoidXxn(int createdBy, int userId, IReadOnlyCollection<string> editGroups)

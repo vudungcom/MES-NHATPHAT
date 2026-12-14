@@ -1441,11 +1441,20 @@ else
                    bằng form Giao / xử lý hàng → Hàng lỗi → mục XXN. Chỉ hiển thị. Nguồn: KHÁCH 13/12 14:36; HÙNG 13/12 14:41. *@
                 <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc bộ phận khác sửa xong, vẫn là hàng lỗi (ô Hàng lỗi — cột Hàng sửa trả về chưa đạt): xin xác nhận khách hàng ở form Giao / xử lý hàng → Hàng lỗi → nút XXN">sửa xong, chờ XXN @SuaChoCases(row, g.Code).Sum(x => HandoverForm.SuaChoWait(x, g.Code)).ToString("0.##") (@string.Join(", ", SuaChoCases(row, g.Code).Select(x => x.No)))</span>
             }
+            @if (c.Key == "Ton" && HandoverForm.XxnCasesAt(row, g.Code).Count > 0)
+            {
+                @* [XXN-VITRI 2026-12-14] "chờ XXN n (vụ …)" hiện ở bộ phận đang giữ chiếc (HandoverForm.XxnAt — luật "chiếc lỗi rời bộ phận sau cùng"); trước: luôn dưới Tồn KCS.
+                   Nguồn: KHÁCH 14/12 14:33 (ô 4 mockup 13/12); HÙNG 14/12 14:36. [XXN-KH 2026-12-13] mockup Câu hỏi 8. *@
+                <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc lỗi đi tiếp như hàng mới (XXN khách hàng sau gia công), đang ở bộ phận này — tới KCS, KCS bấm Kết quả XXN">chờ XXN @HandoverForm.XxnCasesAt(row, g.Code).Sum(x => x.ChoXxn).ToString("0.##") (@string.Join(", ", HandoverForm.XxnCasesAt(row, g.Code).Select(x => x.No)))</span>
+            }
             @if (c.Key == "Ton" && g.Code == HandoverService.XxnGroup && XxnCases(row).Count > 0)
             {
-                @* [XXN-KH 2026-12-13] mockup Câu hỏi 8: dưới Tồn KCS "chờ XXN n (vụ …)" + nút "Kết quả XXN" (chỉ hiện khi có chiếc chờ XXN; 8.4 A chỉ KCS bấm).
-                   Chiếc chờ XXN đi qua các NC cùng hàng mới (tính vào Tồn của bộ phận đang giữ). Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09. *@
-                <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc lỗi đi tiếp như hàng mới (XXN khách hàng sau gia công) — chờ KCS bấm Kết quả XXN">chờ XXN @XxnCases(row).Sum(x => x.ChoXxn).ToString("0.##") (@string.Join(", ", XxnCases(row).Select(x => x.No)))</span>
+                @* [XXN-KH 2026-12-13] nút "Kết quả XXN" ở Tồn KCS (chỉ hiện khi có chiếc chờ XXN; 8.4 A chỉ KCS bấm) — [XXN-VITRI] chiếc còn ở bộ phận trước: ghi "ở Gia công n" cho KCS biết.
+                   Nguồn: HÙNG 12/12 16:06; KHÁCH 12/12 20:09. *@
+                @if (XxnTruocText(row) is string _xt)
+                {
+                    <span class="d-block text-nowrap" style="font-size:9.5px;color:#b45309" title="Chiếc chờ XXN chưa tới KCS (đang ở bộ phận trước, đi cùng hàng mới)">@_xt</span>
+                }
                 @if (prev == null && _myEditGroups.Contains(HandoverService.XxnGroup))
                 {
                     <button type="button" class="btn btn-warning d-block mx-auto mt-1 text-nowrap" style="font-size:10px;padding:0 4px;line-height:1.5" title="KCS kết thúc xin xác nhận khách hàng cho chiếc chờ XXN"
@@ -2879,6 +2888,13 @@ else
 
     /// <summary>[XXN-KH] Vụ còn chiếc chờ XXN (cùng sổ máy chủ).</summary>
     static List<LedgerCase> XxnCases(LedgerRow row) => row.Cases.Values.Where(c => c.Id > 0 && c.ChoXxn > 0).OrderBy(c => c.Id).ToList();
+    /// <summary>[XXN-VITRI 2026-12-14] (Nguồn: KHÁCH 14/12 14:33 ô 4; HÙNG 14/12 14:36) Dòng dưới nút Kết quả XXN (Tồn KCS): chiếc chờ XXN còn ở bộ phận trước — "XXN còn ở Gia công 1". null = không có.</summary>
+    static string? XxnTruocText(LedgerRow row)
+    {
+        var ps = XxnCases(row).Select(c => (G: HandoverForm.XxnAt(row, c), c.ChoXxn)).Where(x => x.G != HandoverService.XxnGroup)
+            .GroupBy(x => x.G).Select(x => $"{HandoverLedgerService.GroupLabel(x.Key)} {x.Sum(y => y.ChoXxn):0.##}").ToList();
+        return ps.Count == 0 ? null : "XXN còn ở " + string.Join(", ", ps);
+    }
     /// <summary>[XXN-3A 2026-12-13] Phiếu tự trả (LOIV) sinh cùng lần lưu với Kết quả sửa 3a "Sửa xong — chờ XXN" ở ô Hàng sửa (cùng nhóm, cùng vụ, ≤ 10 s — như sổ gộp
     ///   [N18-TRAVE]): Lịch sử / thẻ chờ nhận ghi "Sửa xong — chờ XXN, trả nơi báo lỗi" thay "Sửa chưa đạt — trả nơi làm lỗi". Chỉ hiển thị (cần _repairLogs đã nạp).</summary>
     bool SuaChoTv(string from, long? caseId, DateTime at)

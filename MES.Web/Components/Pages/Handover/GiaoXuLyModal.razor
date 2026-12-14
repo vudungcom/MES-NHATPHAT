@@ -949,12 +949,12 @@
     string? XxnOptWhy(string code)
     {
         if (string.IsNullOrEmpty(code)) return "Chọn kết quả xin xác nhận khách hàng (1 · OK / 2 · NG / 3 · XXN sau gia công).";
-        return XxnOpts().FirstOrDefault(o => o.Code == code) is { Why: string w } o2 ? $"\"{o2.Title}\" đang xám: {w}." : null;
+        return XxnOpts().FirstOrDefault(o => o.Code == code) is { Why: string w } o2 ? $"\"{o2.Title}\" không chọn được: {w}." : null;   // [XXN-KHO 2026-12-14] chữ: "đang xám" → "không chọn được" (Hùng 14/12 13:29 khách không hiểu "xám")
     }
 
     string XxnOptClass(string code) => "gn-cellbtn w-100 text-start" + (_xxnOpt == code ? " on" : "");   // [XXN-KH] (luật Razor: không lồng nháy trong class)
     static string XxnOptStyle(XxnOptView o) => o.Why == null ? "" : "border-style:dashed";
-    static string XxnOptWhyText(XxnOptView o) => o.Why == null ? "" : "xám: " + o.Why;
+    static string XxnOptWhyText(XxnOptView o) => o.Why == null ? "" : "không chọn được: " + o.Why;   // [XXN-KHO] chữ (như trên)
 
     void PickXxnOpt(string code)
     {

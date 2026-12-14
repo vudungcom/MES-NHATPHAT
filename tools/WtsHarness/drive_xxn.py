@@ -115,12 +115,22 @@ async def main():
         ok(cs.get("choXxn") == 1 and cs.get("held") == 0 and b1["gc"]["nc02"] == 10 and b1["gc"]["loiGiu"] == 0 and b1["balanced"] and b1["neg"] == 0,
            "B4 sổ: vụ chờ XXN 1, không ai giữ; Gia công NC02 vẫn chờ làm 10 (chiếc lỗi làm tiếp như hàng mới)", b1)
         await close_all(pg)
+        # [XXN-VITRI 2026-12-14] khách 14/12 ô 4: "chờ XXN" hiện ở bộ phận đang giữ chiếc (Gia công), Tồn KCS chỉ còn "XXN còn ở Gia công 1" + nút Kết quả XXN
+        await pg.reload(); await pg.wait_for_timeout(4500)
+        tds = await pg.evaluate("""(po) => { const tr = Array.from(document.querySelectorAll('tr')).find(r => r.innerText.includes(po)); if (!tr) return [];
+            return Array.from(tr.querySelectorAll('td')).map(td => td.innerText).filter(x => x.includes('chờ XXN') || x.includes('Kết quả XXN') || x.includes('XXN còn ở')); }""", "PO-XXNB")
+        no0 = cs.get("no", "?")
+        ok(len(tds) == 2 and f"chờ XXN 1 ({no0})" in tds[0] and "Kết quả XXN" not in tds[0] and "XXN còn ở Gia công 1" in tds[1] and "Kết quả XXN" in tds[1] and "chờ XXN 1" not in tds[1],
+           "B4b [XXN-VITRI] bảng: \"chờ XXN 1 (VL…)\" dưới Tồn Gia công (chiếc đang ở Gia công); Tồn KCS: \"XXN còn ở Gia công 1\" + nút Kết quả XXN", tds)
         kk = post("/harness/xxn-kcs")
         ok(kk["ok"], "B5 dựng: Gia công làm xong NC02 / NC03, giao KCS 10, KCS nhận", kk)
         await pg.reload(); await pg.wait_for_timeout(4500)
         rt = await row(pg, "PO-XXNB").inner_text()
         no = cs.get("no", "?")
         ok(f"chờ XXN 1 ({no})" in rt and "Kết quả XXN" in rt, "B6 bảng: dưới Tồn KCS \"chờ XXN 1 (VL…)\" + nút \"Kết quả XXN\"", rt[-700:])
+        tds2 = await pg.evaluate("""(po) => { const tr = Array.from(document.querySelectorAll('tr')).find(r => r.innerText.includes(po)); if (!tr) return [];
+            return Array.from(tr.querySelectorAll('td')).map(td => td.innerText).filter(x => x.includes('chờ XXN') || x.includes('Kết quả XXN') || x.includes('XXN còn ở')); }""", "PO-XXNB")
+        ok(len(tds2) == 1 and f"chờ XXN 1 ({no})" in tds2[0] and "Kết quả XXN" in tds2[0] and "XXN còn ở" not in tds2[0], "B6b [XXN-VITRI] tới KCS: dòng chờ XXN + nút cùng ô Tồn KCS", tds2)
         rk = await row(pg, "PO-XXNK").inner_text()
         ok("chờ XXN" not in rk and "Kết quả XXN" not in rk, "B7 PO không có chiếc chờ XXN: không hiện dòng / nút", rk[-400:])
         await row(pg, "PO-XXNB").locator("button:has-text('Kết quả XXN')").click(); await pg.wait_for_timeout(1500)

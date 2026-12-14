@@ -53,7 +53,7 @@ public static partial class SuaScen
                "Mockup Câu hỏi 8: 7 nút — nút Sửa đổi tên \"Sửa tại bộ phận mình\", nút thứ 7 \"Xin xác nhận KH (XXN)\" bấm được", Btn(bs));
             Ok(HandoverForm.XxnSauBWhy(a, "KCS", pos, a.Cases[vu]) != null, "KCS: lựa chọn 3b xám (KCS là nơi XXN — b.1 PA A chọn 1 / 2 ngay)");
             var b3 = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauB; r.Qty = 1; });
-            Ok(!b3.Ok && b3.Error.Contains("chỉ cho Gia công / HTSP"), "Máy chủ chặn 3b ở KCS", b3.Error);
+            Ok(!b3.Ok && b3.Error == HandoverService.XxnChoGroupMsg && b3.Error.Contains("chỉ cho Kho / Gia công / HTSP"), "Máy chủ chặn 3b ở KCS [XXN-KHO: chữ + Kho]", b3.Error);
             var nRep = db.HandoverRepairResults.List.Count;
             var f = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnOk; r.Qty = 1; });
             var b = await Check(db, "X1 XXN OK 1");
@@ -370,7 +370,7 @@ public static partial class SuaScen
             var vr = await svc.VoidRepairResultAsync(kq.HandoverRepairResultId, "thử", Gc);
             Ok(!vr.Ok && vr.Error.Contains("Huỷ Kết quả XXN của KCS trước"), "Huỷ 3a (a.2) khi KCS đã kết thúc XXN → chặn như 3b", vr.Error);
             var bad = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "CHUA"; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauA; r.Qty = 1; r.CatId = 1; });
-            Ok(!bad.Ok && bad.Error == HandoverService.XxnChoGroupMsg, "KCS lỗi mới chọn 3a → chặn (chỉ Gia công / HTSP)", bad.Error);
+            Ok(!bad.Ok && bad.Error == HandoverService.XxnSauAGroupMsg, "KCS lỗi mới chọn 3a → chặn (chỉ Gia công / HTSP) [XXN-KHO: câu báo riêng của 3a]", bad.Error);
         }
 
         // ═════════════════════════════════════════════════════════════════
@@ -435,6 +435,152 @@ public static partial class SuaScen
                 Ok(HandoverForm.SuaChoWait(b.Cases[vu], "GC") == 0 && HandoverForm.SuaChoWait(b.Cases[vu], "KCS") == 1, "Nhãn \"sửa xong, chờ XXN\" chỉ ở KCS (nơi báo lỗi), không ở Gia công dù đang giữ ô Hàng lỗi", Vc(b.Cases[vu]));
             }
             else Ok(false, "Dựng: Gia công giữ 1 chiếc ô Hàng lỗi của vụ", t2.Error + " | " + Vc(b.Cases[vu]));
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[X12] (XXN-KHO — khách 14/12 ô 3 \"áp dụng cho cả kho\") Kho phát hiện phôi lỗi 1 → 3b → phôi đi tiếp như phôi tốt → … → KCS Kết quả XXN OK · Kho 3a lỗi mới vẫn chặn");
+        {
+            WtsSvcHelp.Reset();
+            var db = Seed(); var svc = new HandoverService(db);
+            var a0 = await Check(db, "X12 Kho 20 phôi");
+            var posP = HandoverForm.FormPositions(a0, "KHO", false).First(p => p.Id == "PHOI");
+            Ok(HandoverForm.XxnSauBWhy(a0, "KHO", posP, null) == null, "Kho phôi lỗi mới: 3b chọn được", HandoverForm.XxnSauBWhy(a0, "KHO", posP, null));
+            Ok(HandoverForm.XxnSauAWhy(a0, "KHO", posP, null) is string wa && wa.Contains("chỉ Gia công / HTSP"), "Kho phôi lỗi mới: 3a không chọn được (khách chỉ nói 3b)", HandoverForm.XxnSauAWhy(a0, "KHO", posP, null));
+            var nNg = db.HandoverNgReports.List.Count;
+            var fa = await Form(svc, r => { r.UserId = 1; r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "PHOI"; r.Prev = true; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauA; r.Qty = 1; r.CatId = 1; });
+            Ok(!fa.Ok && fa.Error == HandoverService.XxnSauAGroupMsg && db.HandoverNgReports.List.Count == nNg, "Máy chủ chặn Kho 3a lỗi mới, không ghi báo lỗi", fa.Error);
+            var f = await Form(svc, r => { r.UserId = 1; r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "PHOI"; r.Prev = true; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauB; r.Qty = 1; r.CatId = 1; r.Notes = "KCS anh B cho dùng tiếp"; });
+            var a = await Check(db, "X12 Kho báo lỗi + 3b");
+            var vu = db.NgCases.List.Last().NgCaseId; var kq = db.HandoverRepairResults.List.Last();
+            Ok(f.Ok && kq.Kind == HandoverRepairKind.XxnCho && kq.QtyPass == 1 && kq.NgCaseId == vu && kq.GroupCode == "KHO",
+               "1 lần lưu: báo lỗi (mã vụ mới) + Kết quả sửa loại XXNCHO 1 ở Kho", f.Error + $" | {kq.Kind} {kq.QtyPass} {kq.GroupCode}");
+            var cv = a.Cases[vu];
+            Ok(cv.SinhRa == 1 && cv.HeldTotal == 0 && cv.Transit == 0 && cv.ChoXxn == 1 && cv.Lech == 0 && a.G("KHO").LoiGiu == 0 && a.G("KHO").ConGiao == 20,
+               "Vụ: sinh 1 · không ai giữ · chờ XXN 1 · cân; Kho phôi còn giao 20 (phôi lỗi đi tiếp như phôi tốt), ô Hàng lỗi 0", Vc(cv) + " | " + Kn(a.G("KHO")));
+            Ok(HandoverForm.XxnAt(a, cv) == "KHO" && HandoverForm.XxnCasesAt(a, "KCS").Count == 0, "[XXN-VITRI] dòng chờ XXN hiện ở Kho (chiếc còn ở Kho)", HandoverForm.XxnAt(a, cv));
+            await svc.IssueByCellAsync(1, "KHO", "GC", 20, 1, "MOI", false, "MOI");
+            var b0 = await Check(db, "X12 Kho giao GC 20 (chưa nhận)");
+            Ok(HandoverForm.XxnAt(b0, b0.Cases[vu]) == "GC", "[XXN-VITRI] Kho giao hết, Gia công chưa nhận: chờ XXN hiện ở Gia công (chờ nhận)", HandoverForm.XxnAt(b0, b0.Cases[vu]));
+            await svc.ReceiveAsync(LastTx(db), 20, 0, null, Gc);
+            foreach (var nc in new[] { "NC1", "NC2", "NC3" }) await VuHelp.Wts(db, "GC", nc, null, 20, 0, Gc, 0);
+            await svc.IssueByCellAsync(1, "GC", "KCS", 20, Gc, "MOI", false, "MOI");
+            await svc.ReceiveAsync(LastTx(db), 20, 0, null, Kcs);
+            var b = await Check(db, "X12 tới KCS 20");
+            Ok(b.Cases[vu].ChoXxn == 1 && HandoverForm.XxnAt(b, b.Cases[vu]) == "KCS" && b.G("KCS").ChuaLam == 20, "Tới KCS: chờ XXN 1 hiện ở KCS, KCS Chưa kiểm 20", Vc(b.Cases[vu]));
+            var o = await svc.SaveXxnResultAsync(1, vu, HandoverRepairKind.KqOk, 1, null, null, Kcs);
+            var c = await Check(db, "X12 KCS Kết quả XXN OK");
+            Ok(o.Ok && c.Cases[vu].ChoXxn == 0 && c.Cases[vu].XxnOk == 1 && c.Cases[vu].Lech == 0 && SigG(c) == SigG(b), "KCS OK: khép vụ, số các ô không đổi", o.Error + " | " + Vc(c.Cases[vu]));
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[X13] (XXN-VITRI — khách 14/12 ô 4) chờ XXN hiện ở bộ phận đang giữ chiếc: Gia công 3b ở NC2 → giao KCS 5 (Gia công còn 5: vẫn ở Gia công) → giao nốt 5 → KCS");
+        {
+            var (db, svc) = await PreGcNc1();
+            var f = await Form(svc, r => { r.UserId = Gc; r.Group = "GC"; r.Kind = HandoverForm.Loi; r.Pos = "NC:NC2"; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauB; r.Qty = 1; r.CatId = 1; });
+            var vu = db.NgCases.List.Last().NgCaseId;
+            var a = await Check(db, "X13 Gia công 3b");
+            Ok(f.Ok && HandoverForm.XxnAt(a, a.Cases[vu]) == "GC" && HandoverForm.XxnCasesAt(a, "GC").Count == 1 && HandoverForm.XxnCasesAt(a, "KCS").Count == 0,
+               "Sau 3b: chờ XXN hiện ở Gia công (mockup ô 4 — khách kéo sang cột Gia công), không ở KCS", f.Error + " | " + HandoverForm.XxnAt(a, a.Cases[vu]));
+            foreach (var nc in new[] { "NC2", "NC3" }) await VuHelp.Wts(db, "GC", nc, null, 10, 0, Gc, 0);
+            await svc.IssueByCellAsync(1, "GC", "KCS", 5, Gc, "MOI", false, "MOI");
+            await svc.ReceiveAsync(LastTx(db), 5, 0, null, Kcs);
+            var b = await Check(db, "X13 Gia công giao KCS 5");
+            Ok(HandoverForm.XxnAt(b, b.Cases[vu]) == "GC" && b.G("GC").ConGiao == 5, "Gia công còn 5: chờ XXN vẫn hiện ở Gia công (chiếc lỗi tính là rời sau cùng)", Kn(b.G("GC")));
+            await svc.IssueByCellAsync(1, "GC", "KCS", 5, Gc, "MOI", false, "MOI");
+            var c0 = await Check(db, "X13 giao nốt 5 (KCS chưa nhận)");
+            Ok(HandoverForm.XxnAt(c0, c0.Cases[vu]) == "KCS", "Gia công giao hết: chờ XXN hiện ở KCS (kể cả khi KCS chưa bấm nhận)", HandoverForm.XxnAt(c0, c0.Cases[vu]));
+            Ok(HandoverService.XxnCap(b, vu, HandoverRepairKind.KqOk, null).Max == 1, "OK vẫn bấm được khi chiếc còn ở Gia công (ô 5 — làm theo đề xuất)");
+            {   // [XXN-VITRI] hàm vị trí thuần: Gia công giao cả lô theo NC sang HTSP (Taro làm NC — hàng làm hộ) → chiếc đang ở HTSP; Kho còn phôi không tính (nằm trước nơi báo lỗi)
+                var rr = new LedgerRow();
+                foreach (var gc0 in new[] { "KHO", "GC", "HTSP", "KCS" }) rr.Groups[gc0] = new LedgerGroup { Code = gc0 };
+                rr.Groups["KHO"].ConGiao = 5; rr.Groups["HTSP"].LamHoGiu = 10;
+                var c9 = new LedgerCase { Id = 9, DetectGroup = "GC", ChoXxn = 1 };
+                Ok(HandoverForm.XxnAt(rr, c9) == "HTSP", "Gia công 0, HTSP giữ 10 hàng theo NC: chờ XXN hiện ở HTSP (Kho trước nơi báo lỗi không tính)", HandoverForm.XxnAt(rr, c9));
+                rr.Groups["HTSP"].LamHoGiu = 0;
+                Ok(HandoverForm.XxnAt(rr, c9) == "KCS", "Không bộ phận nào sau nơi báo lỗi còn hàng: KCS", HandoverForm.XxnAt(rr, c9));
+                rr.Groups["PKG"] = new LedgerGroup { Code = "PKG", ConGiao = 4 };
+                Ok(HandoverForm.XxnAt(rr, c9) == "KCS", "[rà đột biến V5] KCS đã giao hết sang Đóng gói mà vụ chưa XXN: vẫn hiện ở KCS (không đi tiếp Đóng gói — KCS là nơi kết thúc XXN)", HandoverForm.XxnAt(rr, c9));
+                rr.Groups.Remove("PKG");
+                rr.Groups.Remove("HTSP"); rr.Groups["GC"].ChuaLam = 3;
+                Ok(HandoverForm.XxnAt(rr, c9) == "GC", "PO không qua HTSP, Gia công còn chưa làm 3: Gia công", HandoverForm.XxnAt(rr, c9));
+            }
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[X14] (XXN-T3 — Hùng 14/12 16:43) chiếc khách trả lời NG (Kết quả XXN NG) ở ô Hàng lỗi KCS: chỉ Trả khách (Giữ lại không ghi gì); Sửa / Gửi sửa / Trả nơi làm lỗi / Huỷ / XXN bị chặn");
+        {
+            var (db, svc) = await PreGcNc1();
+            await Form(svc, r => { r.UserId = Gc; r.Group = "GC"; r.Kind = HandoverForm.Loi; r.Pos = "NC:NC2"; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauB; r.Qty = 1; r.CatId = 1; });
+            var vu = db.NgCases.List.Last().NgCaseId;
+            foreach (var nc in new[] { "NC2", "NC3" }) await VuHelp.Wts(db, "GC", nc, null, 10, 0, Gc, 0);
+            await svc.IssueByCellAsync(1, "GC", "KCS", 10, Gc, "MOI", false, "MOI");
+            await svc.ReceiveAsync(LastTx(db), 10, 0, null, Kcs);
+            var n1 = await svc.SaveXxnResultAsync(1, vu, HandoverRepairKind.KqNg, 1, HandoverRepairKind.SrcChua, null, Kcs);
+            var a = await Check(db, "X14 KCS Kết quả XXN NG 1");
+            var cv = a.Cases[vu];
+            Ok(n1.Ok && cv.HeldAt("KCS", HandoverCell.Loi) == 1 && HandoverForm.XxnNgLeft(cv, "KCS") == 1, "Chiếc NG nằm ô Hàng lỗi KCS: còn 1 chiếc chỉ được Trả khách", n1.Error + " | " + Vc(cv));
+            var pos = HandoverForm.FormPositions(a, "KCS", false).First(p => p.Id == "TONLOI");
+            var bs = HandoverForm.FormButtons(a, "KCS", pos, cv, null, false);
+            Ok(bs.Where(b => b.On).Select(b => b.Code).OrderBy(x => x).SequenceEqual(new[] { HandoverForm.AGiu, HandoverForm.AKhach }.OrderBy(x => x))
+               && bs.Where(b => !b.On).All(b => b.Why == HandoverForm.XxnNgOnlyKhachMsg),
+               "Form: chỉ Trả khách (+ Giữ lại) bấm được; 5 nút còn lại không chọn được, ghi lý do 8.3 A", Btn(bs));
+            var sig = await FullSig(db);
+            var e1 = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 1; });
+            var e2 = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AGiao; r.Purpose = HandoverForm.PTra; r.ToGroup = "GC"; r.Qty = 1; });
+            var e3 = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AHuy; r.Qty = 1; });
+            var e4 = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnOk; r.Qty = 1; });
+            Ok(new[] { e1, e2, e3, e4 }.All(e => !e.Ok && e.Error.StartsWith(HandoverForm.XxnNgOnlyKhachMsg)) && await FullSig(db) == sig,
+               "Máy chủ chặn Sửa / Trả nơi làm lỗi / Huỷ / XXN OK cho chiếc NG — không ghi gì", string.Join(" | ", new[] { e1, e2, e3, e4 }.Select(e => e.Error)));
+            var k = await Form(svc, r => { r.UserId = Kcs; r.Group = "KCS"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AKhach; r.Qty = 1; });
+            var b = await Check(db, "X14 KCS trả khách 1");
+            Ok(k.Ok && b.Cases[vu].TraKhach == 1 && b.Cases[vu].HeldTotal == 0 && HandoverForm.XxnNgLeft(b.Cases[vu], "KCS") == 0, "Trả khách được; hết chiếc NG chờ trả", k.Error + " | " + Vc(b.Cases[vu]));
+            {   // [rà đột biến T2] hàm thuần: NG 1 đã trả khách, KCS còn giữ 1 chiếc KHÁC của vụ ở ô Hàng lỗi → chiếc đó không bị khoá
+                var c9 = new LedgerCase { Id = 9, XxnNg = 1 };
+                c9.Held["KCS|" + HandoverCell.Loi] = 1;
+                c9.Hops.Add(new LedgerCaseHop { Kind = "KHACH", Group = "KCS", Qty = 1 });
+                Ok(HandoverForm.XxnNgLeft(c9, "KCS") == 0, "NG đã trả khách thì chiếc khác của vụ ở ô Hàng lỗi KCS không bị khoá", HandoverForm.XxnNgLeft(c9, "KCS").ToString());
+                c9.Hops.Clear();
+                Ok(HandoverForm.XxnNgLeft(c9, "KCS") == 1 && HandoverForm.XxnNgLeft(c9, "GC") == 0, "Chưa trả khách: 1 chiếc chỉ Trả khách; bộ phận khác KCS không áp", HandoverForm.XxnNgLeft(c9, "KCS").ToString());
+            }
+        }
+
+        // ═════════════════════════════════════════════════════════════════
+        Console.WriteLine("[X15] (XL-TRA-NHOMSUA-TUSUA — Hùng 14/12 16:43) Kho phát hiện phôi lỗi 5, nhờ Gia công sửa 1 (đã trả Kho) + HTSP sửa 4 (giữ ô Hàng lỗi đã xử lý) → 4 chiếc HTSP sửa hỏng lại: trả về Kho (nơi phát hiện, lỗi do khách) — không bắt trả Gia công");
+        {
+            WtsSvcHelp.Reset();
+            var db = Seed(); var svc = new HandoverService(db);
+            await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "PHOI"; r.Prev = true; r.Action = HandoverForm.AGiu; r.Qty = 5; r.CatId = 1; });
+            var vu = db.NgCases.List.Last().NgCaseId;
+            var g1 = await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AGiao; r.Purpose = HandoverForm.PNho; r.ToGroup = "GC"; r.Qty = 1; });
+            await svc.ReceiveAsync(LastTx(db), 1, 0, null, Gc);
+            var s1 = await Form(svc, r => { r.UserId = Gc; r.Group = "GC"; r.Kind = HandoverForm.Loi; r.Pos = "TONSUA"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 1; r.SuaTo = "KHO"; });
+            await svc.ReceiveAsync(LastTx(db), 1, 0, null, 1);
+            var g2 = await Form(svc, r => { r.Group = "KHO"; r.Kind = HandoverForm.Loi; r.Pos = "TONLOI"; r.CaseId = vu; r.Action = HandoverForm.AGiao; r.Purpose = HandoverForm.PNho; r.ToGroup = "HTSP"; r.Qty = 4; });
+            await svc.ReceiveAsync(LastTx(db), 4, 0, null, Htsp);
+            var s2 = await Form(svc, r => { r.UserId = Htsp; r.Group = "HTSP"; r.Kind = HandoverForm.Loi; r.Pos = "TONSUA"; r.CaseId = vu; r.Action = HandoverForm.ASua; r.Pass = 4; });
+            var a = await Check(db, "X15 GC sửa 1 trả Kho, HTSP sửa 4 giữ");
+            var cv = a.Cases[vu];
+            Ok(g1.Ok && s1.Ok && g2.Ok && s2.Ok && cv.HeldAt("HTSP", HandoverCell.Xl) == 4 && cv.SuaDatBy.SetEquals(new[] { "GC", "HTSP" }),
+               "Dựng: HTSP giữ 4 chiếc mình sửa ở ô Hàng lỗi đã xử lý; nhóm đã sửa đạt của vụ = Gia công + HTSP", $"{g1.Error}|{s1.Error}|{g2.Error}|{s2.Error} · {Vc(cv)}");
+            Ok(HandoverForm.XlTraLaiGroups(cv, "HTSP").SequenceEqual(new[] { "KHO" }) && FormHelp.XlNhomSua(db, vu, "HTSP").SequenceEqual(new[] { "KHO" }),
+               "Trả lại được: Kho (trước: chỉ Gia công — Gia công không sửa 4 chiếc này)", string.Join(",", HandoverForm.XlTraLaiGroups(cv, "HTSP")) + " / " + string.Join(",", FormHelp.XlNhomSua(db, vu, "HTSP")));
+            var tGc = await svc.IssueByCellAsync(1, "HTSP", "GC", 1, Htsp, HandoverCell.Xl, false, HandoverCell.Loi, ngCaseId: vu);
+            var tKho = await svc.IssueByCellAsync(1, "HTSP", "KHO", 1, Htsp, HandoverCell.Xl, false, HandoverCell.Loi, ngCaseId: vu);
+            var b = await Check(db, "X15 HTSP trả lại Kho 1");
+            Ok(!tGc.Ok && tKho.Ok && b.Cases[vu].HeldAt("HTSP", HandoverCell.Xl) == 3, "HTSP trả lại Gia công bị chặn; trả lại Kho được (ô Hàng lỗi Kho, cùng vụ)", $"{tGc.Error} | {tKho.Error}");
+            {   // [rà đột biến L3 / L5] hàm thuần XlTraLaiGroups
+                var c1 = new LedgerCase { Id = 1, Cause = "GC", DetectGroup = "KCS" };
+                c1.SuaDatBy.Add("GC"); c1.SuaDatBy.Add("HTSP");
+                c1.Hops.Add(new LedgerCaseHop { Kind = "NHAN", Group = "GC", Other = "HTSP", Cell = HandoverCell.Xl, Qty = 1 });
+                Ok(HandoverForm.XlTraLaiGroups(c1, "GC").Count == 0, "L3: Gia công tự sửa (lỗi do chính Gia công) + nhận hàng HTSP sửa → không giới hạn (chiếc mình sửa không có nơi hợp hơn)",
+                   string.Join(",", HandoverForm.XlTraLaiGroups(c1, "GC")));
+                var c2 = new LedgerCase { Id = 2, Cause = "KHACH", DetectGroup = "KCS" };
+                c2.SuaDatBy.Add("GC");
+                c2.Hops.Add(new LedgerCaseHop { Kind = "NHAN", Group = "HTSP", Other = "GC", Cell = HandoverCell.Xl, Qty = 2 });
+                c2.Hops.Add(new LedgerCaseHop { Kind = "NHAN", Group = "KCS", Other = "HTSP", Cell = HandoverCell.Xl, Qty = 2 });
+                Ok(HandoverForm.XlTraLaiGroups(c2, "KCS").SequenceEqual(new[] { "GC" }), "L5: Gia công sửa → giao HTSP → HTSP giao KCS: KCS trả lại Gia công (lần ngược 2 chặng; HTSP chỉ chuyển tiếp)",
+                   string.Join(",", HandoverForm.XlTraLaiGroups(c2, "KCS")));
+            }
         }
 
         Console.WriteLine();

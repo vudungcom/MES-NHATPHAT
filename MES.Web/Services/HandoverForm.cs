@@ -622,9 +622,33 @@ namespace MES.Web.Services
         ///   nên Kho / nơi phát hiện tự sửa / nhóm sau nhóm giữ không lọt vào; nhóm giữ tự sửa → rỗng → không giới hạn.
         ///   [XL-TRA-NOILOI 2026-11-11] + bộ phận làm lỗi của vụ (Cause là nhóm, khác nhóm giữ) — khách 11/11: "NG thì trả bộ phận làm lỗi" (câu 1 A: cùng vụ).
         ///   Nguồn: KHÁCH 11/11; HÙNG 11/11 15:34 OK. Rỗng (nơi gây lỗi là khách / chính nhóm giữ và không có nhóm sửa khác) = không giới hạn như trước.
+        ///   [XL-TRA-NHOMSUA-TUSUA 2026-12-14] (Nguồn: HÙNG 14/12 16:43; CLAUDE trạm kiem 12/12 + 14/12) Viết lại theo luật "trả bộ phận đã sửa" chiếc mình đang giữ:
+        ///   (1) nhóm đã sửa ĐẠT (SuaDatBy — kể cả Kho, mọi vị trí trong chuỗi) mà hàng đã sửa của nhóm đó ĐI TỚI nhóm giữ — lần ngược các lần nhận ô Hàng lỗi đã xử lý
+        ///       (chặng NHAN ô XL) từ nhóm giữ về các nhóm đã giao (Gia công sửa → giao HTSP → HTSP giữ: nhóm sửa là Gia công) · (2) + bộ phận làm lỗi (nhóm, ≠ nhóm giữ) ·
+        ///   (3) nhóm giữ TỰ sửa (∈ SuaDatBy): lỗi do khách (nơi làm lỗi không phải nhóm) → + nơi phát hiện (vd phôi lỗi Kho phát hiện, HTSP sửa hỏng lại → về Kho);
+        ///       lỗi do chính nhóm giữ → không giới hạn (như trước — không có nơi nào hợp hơn). Rỗng = không giới hạn.
+        ///   Trước: "nhóm sửa đứng TRƯỚC nhóm giữ" → vụ Kho phát hiện, Gia công sửa 1 (đã trả Kho), HTSP tự sửa 4 hỏng lại chỉ trả được Gia công — chặn oan.
+        ///   Nguồn: CLAUDE (trạm kiem 12/12 11:57 + 14/12 15:54, fuzz loi_n21 — dòng sổ XL-TRA-NHOMSUA-TUSUA); HÙNG 14/12 16:43 "quyết gì cứ làm theo ý bạn".
         public static List<string> XlTraLaiGroups(LedgerCase c, string from)
-            => HandoverLedgerService.GroupCodes.Where(g => g != from && ((c.SuaDatBy.Contains(g)
-                   && HandoverLedgerService.ProdIdx(g) > 0 && HandoverLedgerService.ProdIdx(g) < HandoverLedgerService.ProdIdx(from)) || g == c.Cause)).ToList();
+        {
+            bool Grp(string? g) => g != null && HandoverLedgerService.GroupCodes.Contains(g);
+            var reach = new HashSet<string>();
+            var todo = new Stack<string>(); todo.Push(from);
+            while (todo.Count > 0)
+            {
+                var g = todo.Pop();
+                foreach (var h in c.Hops.Where(h => h.Kind == "NHAN" && h.Group == g && h.Cell == HandoverCell.Xl && Grp(h.Other)))
+                    if (h.Other != from && reach.Add(h.Other!)) todo.Push(h.Other!);
+            }
+            var list = new HashSet<string>(reach.Where(c.SuaDatBy.Contains));
+            if (Grp(c.Cause) && c.Cause != from) list.Add(c.Cause!);
+            if (c.SuaDatBy.Contains(from))
+            {
+                if (Grp(c.Cause)) { if (c.Cause == from) return new List<string>(); }
+                else if (Grp(c.DetectGroup) && c.DetectGroup != from) list.Add(c.DetectGroup!);
+            }
+            return HandoverLedgerService.GroupCodes.Where(list.Contains).ToList();
+        }
 
         /// <summary>[XL-HTSP-LAMHO 2026-11-10] Rà độc lập Gói 15 (Thấp 3): PO mà HTSP chỉ làm Taro làm hộ — HTSP không nhận được ô Hàng lỗi đã xử lý
         ///   (HandoverService.ReceiveAsync chặn) nên không cho chọn HTSP làm nhóm giữa (trước: lập phiếu được rồi kẹt chờ nhận). Nguồn: CLAUDE (rà độc lập 10/11).</summary>
@@ -872,6 +896,8 @@ namespace MES.Web.Services
             }
             else
             {
+                if (row.ApplyWorkflow && !pos.Fresh && cs != null && XxnNgLeft(cs, group) is var xnl && xnl > 0 && xnl >= cs.HeldAt(group, HandoverCell.Loi))   // [XXN-T3 2026-12-14]
+                    Off(XxnNgOnlyKhachMsg, ASua, BNho, BTra, AHuy, AXxn);
                 if (row.ApplyWorkflow && group != "GC" && cs is { IsLamHo: true })   // [TARO-LAMHO-NC][LAMHO-OFF] vụ làm hộ: chỉ Gia công sửa (máy chủ chặn — KetQuaSua)
                     Off($"{cs.No} là {cs.LamHoTen}: chỉ Gia công sửa", ASua, AXxn);
                 if (TraTarget(group, pos, cs, cause) == null)
@@ -900,7 +926,7 @@ namespace MES.Web.Services
         ///   Cùng điều kiện máy chủ (HandoverService.CreateRepairResultOnceAsync): Gia công / HTSP, ô Hàng lỗi của mình (hoặc lỗi mới phát hiện), vụ mình phát hiện, không phải vụ làm hộ.</summary>
         public static string? XxnSauBWhy(LedgerRow row, string group, FormPos pos, LedgerCase? cs)
         {
-            if (!HandoverService.XxnChoGroup(group)) return "chỉ Gia công / HTSP (bộ phận đứng trước KCS)";
+            if (!HandoverService.XxnSauBGroup(group)) return "chỉ Kho / Gia công / HTSP (bộ phận đứng trước KCS)";   // [XXN-KHO 2026-12-14] + Kho (khách 14/12 ô 3)
             if (pos.Fresh) return null;
             if (pos.HeldCell != HandoverCell.Loi) return "chỉ chiếc ở ô Hàng lỗi của bộ phận mình";
             if (cs == null || cs.Id <= 0 || cs.DetectGroup != group || cs.IsLamHo) return "chỉ chiếc bộ phận mình phát hiện lỗi (vụ bộ phận khác phát hiện: XXN ở nơi phát hiện)";
@@ -914,8 +940,45 @@ namespace MES.Web.Services
         public static string? XxnSauAWhy(LedgerRow row, string group, FormPos pos, LedgerCase? cs)
         {
             if (!pos.Fresh && pos.HeldCell == HandoverCell.Sua) return HandoverService.XxnSuaA1Why(row, cs?.Id, group);
+            if (!HandoverService.XxnChoGroup(group)) return "chỉ Gia công / HTSP (chiếc mình phát hiện lỗi, sửa xong đi tiếp như hàng mới)";   // [XXN-KHO] 3a a.2 không mở cho Kho (khách chỉ nói 3b)
             return XxnSauBWhy(row, group, pos, cs);
         }
+
+        /// <summary>[XXN-T3 2026-12-14] Số chiếc khách trả lời NG (Kết quả XXN NG — 8.3 A) còn nằm ở ô Hàng lỗi KCS chưa trả khách: chỉ được Trả khách xin phôi.
+        ///   = Kết quả XXN NG của vụ − phiếu Trả khách KCS đã lập cho vụ, ≤ đang giữ ô Hàng lỗi KCS. 0 = không giới hạn. Chiếc khác của cùng vụ ở ô đó không bị khoá
+        ///   (máy chủ chặn theo số: thao tác khác ≤ đang giữ − số này). Nguồn: CLAUDE đề xuất 14/12 (dòng sổ XXN-T3); HÙNG 14/12 16:43 "quyết gì cứ làm theo ý bạn".</summary>
+        public static decimal XxnNgLeft(LedgerCase c, string group)
+        {
+            if (group != HandoverService.XxnGroup || c.XxnNg <= 0) return 0;
+            var traK = c.Hops.Where(h => h.Kind == "KHACH" && h.Group == group).Sum(h => h.Qty);
+            return Math.Max(0, Math.Min(c.XxnNg - traK, c.HeldAt(group, HandoverCell.Loi)));
+        }
+        public const string XxnNgOnlyKhachMsg = "Chiếc khách trả lời NG (Kết quả XXN NG) chỉ Trả khách, xin phôi — anh chị đã chốt 8.3 A";
+
+        /// <summary>[XXN-VITRI 2026-12-14] (Nguồn: KHÁCH 14/12 14:33 ô 4; HÙNG 14/12 14:36) Bộ phận hiện dòng "chờ XXN" của vụ <paramref name="c"/> (chiếc 3b / 3a ô Hàng lỗi đi tiếp như hàng mới) — CHỈ HIỂN THỊ.
+        ///   Chiếc chờ XXN đi lẫn với hàng tốt (sổ không biết đích danh chiếc nào) → luật "chiếc lỗi rời bộ phận sau cùng": tính từ nơi báo lỗi trở đi theo thứ tự
+        ///   Kho → Gia công → HTSP → KCS, bộ phận ĐẦU TIÊN còn giữ hàng tốt của PO (Chưa làm + Còn giao + hàng giao theo NC + chờ nhận) là chỗ hiện; tới KCS thì KCS.
+        ///   Nút "Kết quả XXN" vẫn ở KCS (8.4 A). Không đổi trần / chặn Kết quả XXN (NG vẫn theo ô KCS — ô 5 mockup 13/12).
+        ///   Nguồn: KHÁCH 14/12 14:33 (ô 4 mockup 13/12 — kéo "chờ XXN" sang cột Gia công đang giữ chiếc); HÙNG 14/12 14:36 "để họ có trực quan mới test được".</summary>
+        public static string XxnAt(LedgerRow row, LedgerCase c)
+        {
+            var kcs = HandoverService.XxnGroup;
+            var order = HandoverLedgerService.GroupCodes.Where(row.Groups.ContainsKey).ToList();
+            var i = c.DetectGroup == null ? -1 : order.IndexOf(c.DetectGroup);
+            if (i < 0) return kcs;
+            for (; i < order.Count; i++)
+            {
+                var g = order[i];
+                if (g == kcs) return kcs;
+                var x = row.G(g);
+                if (x.ChuaLam + x.ConGiao + x.LamHoGiu + x.ChoNhan > 0) return g;
+            }
+            return kcs;
+        }
+
+        /// <summary>[XXN-VITRI] Vụ còn chờ XXN đang hiện ở bộ phận <paramref name="g"/>.</summary>
+        public static List<LedgerCase> XxnCasesAt(LedgerRow row, string g)
+            => row.Cases.Values.Where(c => c.Id > 0 && c.ChoXxn > 0 && XxnAt(row, c) == g).OrderBy(c => c.Id).ToList();
 
         /// <summary>[XXN-3A] Nơi phần mềm tự trả chiếc a.1 (nơi báo lỗi của vụ) — null = không phải a.1.</summary>
         public static string? XxnSauATo(LedgerRow row, string group, FormPos pos, LedgerCase? cs)

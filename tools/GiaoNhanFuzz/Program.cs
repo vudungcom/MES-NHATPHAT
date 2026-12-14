@@ -1509,6 +1509,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                         var d99 = await svc.SaveFormAsync(r99);
                         if (d99.Ok || FormHelp.Docs(db, 1) != preDocs) fails.Add($"[Form quyền] PO{po} op{op} người ngoài nhóm lưu được / ghi dở: {desc}");
                     }
+                    if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
                     if (pos.Id is "LAMHO" or "LAMHOLOI") Inc($"lamho.form.{pos.Id}.{(ok ? "ok" : "rej")}");   // [TARO-LAMHO-NC]
@@ -1582,8 +1583,9 @@ for (int po = startPo; po < startPo + poCount; po++)
                     if (a1 && row.ApplyWorkflow && g != "GC" && lhK) expErr = "";
                     else if (a1 && lhK) expErr = "theo luật làm hộ";
                     else if (a1 && vc.DetectGroupCode == g) expErr = "nơi báo lỗi là chính bộ phận mình";
-                    else if (opt == HandoverForm.XxnSauB && cell != HandoverCell.Loi) expErr = "chỉ cho Gia công / HTSP";
-                    else if (choL && g is not ("GC" or "HTSP")) expErr = "chỉ cho Gia công / HTSP";
+                    else if (opt == HandoverForm.XxnSauB && cell != HandoverCell.Loi) expErr = "chỉ cho Kho / Gia công / HTSP";   // [XXN-KHO 2026-12-14] chữ + Kho
+                    else if (opt == HandoverForm.XxnSauB && g is not ("KHO" or "GC" or "HTSP")) expErr = "chỉ cho Kho / Gia công / HTSP";   // [XXN-KHO] khách 14/12 ô 3: 3b cả Kho
+                    else if (choL && opt == HandoverForm.XxnSauA && g is not ("GC" or "HTSP")) expErr = "chỉ cho Gia công / HTSP";   // 3a a.2 vẫn Gia công / HTSP
                     else if (choL && (vc.DetectGroupCode != g || lhK || !string.IsNullOrEmpty(cs.HelpFromNc) && lhK)) expErr = "bộ phận mình phát hiện";
                     else if (row.ApplyWorkflow && g != "GC" && lhK) expErr = "";   // [TARO-LAMHO-NC] vụ làm hộ: chỉ Gia công
                     var req = new FormGiaoRequest { KhPlanDetailId = 1, Group = g, UserId = Uid(g), Kind = HandoverForm.Loi, Pos = cell == HandoverCell.Loi ? "TONLOI" : "TONSUA",
@@ -1592,6 +1594,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                     desc = $"xxn {g} {cell} vu={cs.Id} opt={opt} n={n} held={held} over={over} detect={vc.DetectGroupCode} lh={lhK} exp={expErr}";
                     var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
                     int kq0 = db.HandoverRepairResults.List.Count;
+                    if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
                     if (!ok)
@@ -1719,6 +1722,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                     desc = $"form23 {g} {cell} vu={cs.Id} p={pass}/{fail} to={suaTo} failTra={failTra}→{failTo} giu={giu} khoMoi={khoMoi} tuMoi={tuMoi} tgt={tgt} held={held} over={over} exp={expErr}";
                     var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
                     int tx0 = db.HandoverTransactions.List.Count, kq0 = db.HandoverRepairResults.List.Count;
+                    if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
                     if (!ok)

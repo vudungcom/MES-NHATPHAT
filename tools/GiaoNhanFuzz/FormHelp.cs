@@ -346,23 +346,54 @@ public static class FormHelp
         return ExpectNextNc(db, id, caseId, "GC");
     }
 
+    /// <summary>[XXN-T3 2026-12-14] Đáp án độc lập (đọc bảng HandoverXxns + phiếu): Workflow ON, KCS ô Hàng lỗi, vụ có chiếc khách trả lời NG chưa trả khách →
+    ///   thao tác khác Trả khách / Giữ lại chỉ được ≤ đang giữ − số đó. Trả lời đoạn chữ phải có trong lời chặn, null = không chặn theo luật này.</summary>
+    public static string? XxnNgBlocked(AppDbContext db, LedgerRow row, FormGiaoRequest req)
+    {
+        if (!row.ApplyWorkflow || req.Group != "KCS" || req.Pos != "TONLOI" || req.CaseId is not long c || c <= 0) return null;
+        if (req.Action is HandoverForm.AKhach or HandoverForm.AGiu || !row.Cases.TryGetValue(c, out var cs)) return null;
+        var ng = db.HandoverXxns.List.Where(x => x.KhPlanDetailId == req.KhPlanDetailId && !x.IsVoided && x.NgCaseId == c && x.Kind == HandoverRepairKind.KqNg).Sum(x => x.Qty);
+        var tra = db.HandoverTransactions.List.Where(x => x.KhPlanDetailId == req.KhPlanDetailId && !x.IsVoided && x.NgCaseId == c && x.FromGroupCode == "KCS"
+                                                       && x.Purpose == HandoverPurpose.CustReturn).Sum(x => x.QtyIssued);
+        var held = cs.HeldAt("KCS", HandoverCell.Loi);
+        var left = Math.Max(0, Math.Min(ng - tra, held));
+        if (left <= 0) return null;
+        var want = req.Action == HandoverForm.ASua ? req.Pass + req.Fail : req.Qty;
+        return want > held - left ? "Kết quả XXN NG" : null;
+    }
+
     /// <summary>[XL-TRA-NHOMSUA 2026-11-10] Đáp án độc lập (đọc DB, theo vị trí trong chuỗi): nhóm trả lại được hàng đã sửa bị hỏng lại (Workflow ON) =
     ///   nhóm có Kết quả sửa còn hiệu lực của vụ ghi dấu "@XONG" mà đứng TRƯỚC nơi phát hiện (hàng vào giữ ô XL), có lần KCS xác nhận còn hiệu lực ĐẠT &gt; 0,
     ///   và đứng trước nhóm giữ <paramref name="from"/>; rỗng = không giới hạn.</summary>
+    ///   [XL-TRA-NHOMSUA-TUSUA 2026-12-14] Luật mới "trả bộ phận đã sửa" (HÙNG 14/12 16:43), đọc bảng: nhóm sửa = Kết quả sửa còn hiệu lực của vụ, dấu "@XONG",
+    ///   số đạt &gt; 0, đích "giữ ô XL" (nhóm sửa ≠ nơi phát hiện; nhóm sửa là bộ phận sản xuất hoặc Kho và nơi phát hiện là bộ phận sản xuất, hoặc nhóm sửa là
+    ///   bộ phận sản xuất và nơi phát hiện là Kho); chỉ nhóm sửa có hàng ĐI TỚI nhóm giữ (lần ngược lần nhận còn hiệu lực vào ô XL của vụ) · + nơi gây lỗi (nhóm ≠ giữ) ·
+    ///   nhóm giữ tự sửa: nơi gây lỗi là chính nó → không giới hạn; nơi gây lỗi không phải nhóm → + nơi phát hiện. Bỏ "KCS xác nhận" (N17-KCS-BO) và "đứng trước".
     public static List<string> XlNhomSua(AppDbContext db, long caseId, string from)
     {
         static int I(string? x) => x switch { "GC" => 1, "HTSP" => 2, "KCS" => 3, "PKG" => 4, _ => -1 };
+        static bool Grp(string? x) => x is "KHO" or "GC" or "HTSP" or "KCS" or "PKG";
         var vu = db.NgCases.List.FirstOrDefault(x => x.NgCaseId == caseId);
         var det = vu?.DetectGroupCode;
-        // [SUA-HO-TRA-NGUOC 2026-11-11] nhóm sửa đứng SAU nơi phát hiện cũng giữ ô XL (dấu @XONG) → điều kiện: khác nơi phát hiện (trước: đứng trước nơi phát hiện)
-        var reps = db.HandoverRepairResults.List.Where(r => r.NgCaseId == caseId && !r.IsVoided && r.ToNC == "@XONG"
-                                                           && I(r.GroupCode) > 0 && I(det) > 0 && r.GroupCode != det && I(r.GroupCode) < I(from)).ToList();
-        var list = reps.Where(r => db.HandoverRepairChecks.List.Any(c => c.HandoverRepairResultId == r.HandoverRepairResultId && !c.IsVoided && c.QtyOk > 0))
-                   .Select(r => r.GroupCode).Distinct().ToList();
-        // [XL-TRA-NOILOI 2026-11-11] + bộ phận làm lỗi (nơi gây lỗi là nhóm, khác nhóm giữ) — khách 11/11 "NG trả bộ phận làm lỗi"
+        var reps = db.HandoverRepairResults.List.Where(r => r.NgCaseId == caseId && !r.IsVoided && r.ToNC == "@XONG" && r.QtyPass > 0 && r.GroupCode != det
+                        && ((I(r.GroupCode) > 0 || r.GroupCode == "KHO") && I(det) > 0 || I(r.GroupCode) > 0 && det == "KHO"))
+                   .Select(r => r.GroupCode).Distinct().ToHashSet();
+        // lần ngược: ai đã giao hàng vào ô XL (lần nhận còn hiệu lực, cùng vụ) cho nhóm giữ, rồi cho nhóm đó, …
+        var edges = (from rc in db.HandoverReceives.List
+                     join tx in db.HandoverTransactions.List on rc.HandoverTxId equals tx.HandoverTxId
+                     where !rc.IsVoided && !tx.IsVoided && (tx.NgCaseId ?? rc.NgCaseId) == caseId && (rc.ToCell ?? tx.ToCell) == HandoverCell.Xl && rc.QtyOk + rc.QtyNg > 0
+                     select (To: tx.ToGroupCode, From: tx.FromGroupCode)).ToList();
+        var reach = new HashSet<string>(); var todo = new Stack<string>(); todo.Push(from);
+        while (todo.Count > 0) { var g = todo.Pop(); foreach (var e in edges.Where(e => e.To == g && Grp(e.From))) if (e.From != from && reach.Add(e.From)) todo.Push(e.From); }
+        var list = reach.Where(reps.Contains).ToHashSet();
         var cause = vu?.CauseGroupCode;
-        if (cause is "KHO" or "GC" or "HTSP" or "KCS" or "PKG" && cause != from && !list.Contains(cause)) list.Add(cause);
-        return list;
+        if (Grp(cause) && cause != from) list.Add(cause!);
+        if (reps.Contains(from))
+        {
+            if (Grp(cause)) { if (cause == from) return new List<string>(); }
+            else if (Grp(det) && det != from) list.Add(det!);
+        }
+        return list.ToList();
     }
 
     /// <summary>Mặc định cho vụ SẼ sinh khi báo lỗi ở dòng <paramref name="pos"/> của nhóm <paramref name="g"/> (đáp án độc lập).</summary>

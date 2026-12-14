@@ -193,6 +193,15 @@ namespace MES.Web.Services
                 }
                 if (pos.HeldCell == HandoverCell.Loi)
                 {
+                    // [XXN-T3 2026-12-14] chiếc khách trả lời NG (Kết quả XXN NG) ở ô Hàng lỗi KCS: chỉ Trả khách. Thao tác khác ≤ đang giữ − số chiếc NG chưa trả khách.
+                    //   Workflow OFF: không chặn (như luật khác). Nguồn: CLAUDE đề xuất (sổ XXN-T3); HÙNG 14/12 16:43.
+                    if (before.ApplyWorkflow && cs is long xcs && act is not (HandoverForm.AKhach or HandoverForm.AGiu) && before.Cases.TryGetValue(xcs, out var xcC)
+                        && HandoverForm.XxnNgLeft(xcC, g) is var xnl && xnl > 0)
+                    {
+                        var free = xcC.HeldAt(g, HandoverCell.Loi) - xnl;
+                        var want = act == HandoverForm.ASua ? r.Pass + r.Fail : r.Qty;
+                        if (want > free) return (false, HandoverForm.XxnNgOnlyKhachMsg + (free > 0 ? $" ({xnl:0.##} chiếc) — thao tác khác tối đa {free:0.##}." : "."));
+                    }
                     switch (act)
                     {
                         case HandoverForm.AGiao:
@@ -287,7 +296,7 @@ namespace MES.Web.Services
                 var (eX, kX) = XxnFormKind(r);
                 if (eX != null) return (false, eX);
                 if (!string.IsNullOrWhiteSpace(r.SuaTo)) return (false, HandoverRepairKind.IsCho(kX) ? XxnChoNoGiveMsg : SuaToFreshMsg);
-                if (HandoverRepairKind.IsCho(kX) && !XxnChoGroup(g)) return (false, XxnChoGroupMsg);   // [XXN-3A] 3a lỗi mới = a.2 (Gia công / HTSP tự phát hiện, sửa xong đi tiếp)
+                if (HandoverRepairKind.IsCho(kX) && !XxnChoGroupOf(kX, g)) return (false, XxnChoGroupMsgOf(kX));   // [XXN-KHO 2026-12-14] 3b + Kho; 3a a.2 vẫn Gia công / HTSP   // [XXN-3A] 3a lỗi mới = a.2 (Gia công / HTSP tự phát hiện, sửa xong đi tiếp)
                 if (pos.LamHoNgW || pos.TaroPhoi) return (false, "Hàng làm hộ bị lỗi / phôi lỗi Taro: không XXN ở đây (trả về theo luật đang có).");
                 xxnKind = kX;
             }
