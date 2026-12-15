@@ -308,6 +308,10 @@ public static class QuetScen
                && Has("CK_HandoverXxn_Kind", HandoverRepairKind.KqOk) && Has("CK_HandoverXxn_Kind", HandoverRepairKind.KqNg) && Has("CK_HandoverXxn_Source", HandoverRepairKind.SrcChua)
                && Has("CK_HandoverXxn_Source", HandoverRepairKind.SrcDa) && Has("CK_HandoverXxn_Group", HandoverService.XxnGroup),
                "Q7f [XXN-KH] có phép thử CHECK SQL 28 (Kết quả sửa Kind NULL / XXN / XXNCHO · Kết quả XXN OK / NG · ô CHUA / DA · nhóm KCS)");
+            // [DONG17-GHI-DU 2026-12-14] cột mới WorkerActivityLogs.ProcessGroup (SQL 29): thử NULL + 5 bộ phận, không thử mã lạ
+            Ok(Has("CK_WorkerActivityLogs_ProcessGroup", (object?)null) && HandoverLedgerService.GroupCodes.All(g => Has("CK_WorkerActivityLogs_ProcessGroup", g))
+               && l.Count(t => t.RangBuoc == "CK_WorkerActivityLogs_ProcessGroup") == 6,
+               "Q7g [DONG17-GHI-DU] có phép thử CK_WorkerActivityLogs_ProcessGroup (NULL · KHO · GC · HTSP · KCS · PKG)");
             var t0 = l.First(t => t.RangBuoc == "CK_HandoverTransactions_FromGroupCode");
             var q = QuetSo.RangBuocCore.Sql("([FromGroupCode]<>[ToGroupCode])", t0);
             Ok(q == "SELECT COUNT(*) FROM (VALUES (@p0, @p1)) x([FromGroupCode], [ToGroupCode]) WHERE NOT (([FromGroupCode]<>[ToGroupCode]))" && l.Count >= 151

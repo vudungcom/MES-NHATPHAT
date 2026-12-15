@@ -121,11 +121,39 @@ bool whyAll = Environment.GetEnvironmentVariable("WHYALL") == "1";
 var h10Seen = new HashSet<string>();
 Dictionary<long, long>? editPrevCur = null; long lastRevertNew = 0;   // [H10-KET-WHY-3] số dòng mới của lần sửa về gần nhất   // [H10-KET-WHY-3] editPrev của PO đang chạy (bước gợi ý WTSV sửa dòng → ghi chuỗi sửa như thao tác wtsedit)
 int h10MaxSteps = 0;
+// [DONG17-GHI-DU 2026-12-14] DONG17=p (0..1, mặc định 0 = tắt → seed cũ ra đúng dãy cũ): có mốc áp luật "ghi đủ giờ sửa mới giao"; trước mỗi lần form sửa,
+//   xác suất p bộ kiểm ghi giờ sửa đủ (80%) hoặc thiếu 1 (20%) — Random RIÊNG (seed + PO + op) → không đổi dãy thao tác; + huỷ dòng ghi giờ bằng hàm thật.
+double dong17 = double.TryParse(Environment.GetEnvironmentVariable("DONG17"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d17v) ? d17v : 0;
+async Task Dong17Prep(AppDbContext db17, FormGiaoRequest req17, bool fresh17, int po17, int op17)
+{
+    if (dong17 <= 0 || fresh17 || req17.CaseId is not long c17 || c17 <= 0 || req17.Group == "KHO") return;
+    decimal want17 = req17.Action == HandoverForm.ASua ? req17.Pass + req17.Fail : req17.Action == HandoverForm.AXxn && req17.XxnOpt == HandoverForm.XxnSauA ? req17.Qty : 0;
+    if (want17 <= 0) return;
+    var r17 = new Random(seed0 * 7919 + po17 * 131 + op17);
+    if (r17.NextDouble() >= dong17) return;
+    var need = want17 - FormHelp.Dong17Con(db17, c17, req17.Group);
+    if (r17.NextDouble() < 0.2) need -= 1;
+    if (need > 0) { FormHelp.Dong17Ghi(db17, c17, req17.Group, need); db17.Fixup(); Inc("dong17.ghi"); }
+    // huỷ 1 dòng ghi giờ bằng hàm thật (xác suất 0.15): đáp án = còn ghi (bỏ dòng) ≥ đã sửa (Workflow ON)
+    if (r17.NextDouble() < 0.15 && db17.WorkerActivityLogs.List.Where(a => !a.IsVoided && a.ProcessGroup != null).ToList() is { Count: > 0 } al17)
+    {
+        var a17 = al17[r17.Next(al17.Count)];
+        var row17 = (await new HandoverLedgerService(db17).GetLedgerForDetailAsync(1))!;
+        var vu17 = db17.NgCases.List.First(x => x.NgCaseId == a17.NgCaseId);
+        var ghi17 = db17.WorkerActivityLogs.List.Where(a => !a.IsVoided && a.ActivityLogId != a17.ActivityLogId && a.NgCaseId == a17.NgCaseId && a.ProcessGroup == a17.ProcessGroup).Sum(a => a.Qty ?? 0);
+        var sua17 = db17.HandoverRepairResults.List.Where(r => !r.IsVoided && r.NgCaseId == a17.NgCaseId && r.GroupCode == a17.ProcessGroup && (r.Kind == null || r.Kind == HandoverRepairKind.SuaCho)).Sum(r => r.QtyPass + r.QtyFail);
+        bool chan17 = row17.ApplyWorkflow && ghi17 < sua17;
+        var vr17 = await WtsScen.Svc(db17).VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = a17.ActivityLogId, UserId = 1 }); db17.Fixup(); db17.ChangeTracker.Clear();
+        Inc(vr17.Ok ? "dong17.huy.ok" : "dong17.huy.chan");
+        if (vr17.Ok == chan17) fails.Add($"[DONG17 huỷ ghi giờ] PO{po17} op{op17} vụ {a17.NgCaseId} {a17.ProcessGroup}: còn ghi {ghi17} · đã sửa {sua17} · cần {(chan17 ? "chặn" : "lưu")} · có {(vr17.Ok ? "lưu" : "chặn: " + vr17.ErrorMsg)}");
+    }
+}
 var swProg = System.Diagnostics.Stopwatch.StartNew(); double lastProg = 0; // [FUZZ-UX] đồng hồ báo tiến độ
 for (int po = startPo; po < startPo + poCount; po++)
 {
     var rnd = new Random(seed0 * 100000 + po);
     var db = new AppDbContext();
+    if (dong17 > 0) db.SystemSettings.List.Add(new SystemSetting { SettingKey = SuaGhiGio.KeyMoc, SettingValue = DateTime.Today.AddDays(-1).ToString("yyyy-MM-ddTHH:mm:ss") });   // [DONG17-GHI-DU] mốc hôm qua → mọi vụ áp luật
     var editPrev = new Dictionary<long, long>(); editPrevCur = editPrev;   // [H10-KET-WHY-3] WtsRevertStep ghi tiếp chuỗi sửa · [WTS-SUA-PHAN] bộ kiểm tự ghi dòng sửa → dòng nó thay (KHÔNG qua EditOrigins — đáp án độc lập, rà độc lập lần 3 Vừa)
     WtsSvcHelp.Reset();   // [WTS-SVC] khung giờ WTS bắt đầu lại từng PO
     double exclP = Environment.GetEnvironmentVariable("EXCL") is string exv ? double.Parse(exv) : 0.3;
@@ -1151,6 +1179,11 @@ for (int po = startPo; po < startPo + poCount; po++)
                     // [N17-KCS-BO 2026-11-23] 30% ghi Kết quả sửa KIỂU CŨ (dữ liệu trước 23/11: đạt chờ KCS) để thao tác KCS xác nhận / huỷ xác nhận vẫn được thử;
                     //   70% kiểu mới (đạt tự xác nhận, không qua KCS)
                     var cuK = rnd.NextDouble() < 0.3;
+                    // [DONG17-GHI-DU] ghi giờ sửa (xác suất DONG17) + đáp án độc lập "ghi đủ giờ sửa mới giao" — chỉ khi không vượt trần (trần chặn trước)
+                    var rq17 = new FormGiaoRequest { KhPlanDetailId = 1, Group = g, Action = HandoverForm.ASua, Pass = pass, Fail = fail, CaseId = caseId };
+                    await Dong17Prep(db, rq17, false, po, op);
+                    var d17k = over ? null : FormHelp.Dong17Blocked(db, row, rq17, false);
+                    if (d17k != null) Inc("dong17.kqsua.chan");
                     var repMaxK = FormHelp.MaxRepId(db);
                     var preCellsK = FormHelp.Cells(row);
                     HandoverService.TuXacNhanSuaDat = !cuK;
@@ -1183,7 +1216,9 @@ for (int po = startPo; po < startPo + poCount; po++)
                     if (over && ok) fails.Add($"[Kết quả sửa vượt trần] PO{po} op{op} {desc}");
                     // [GC-SUA-TAI-CHO] rà độc lập V3: vượt trần (theo vụ) phải bị TRẦN chặn ("tối đa"), không được để K5 chặn thay (Workflow OFF thì K5 không chặn)
                     if (over && !ok && !res.Error.Contains("tối đa")) fails.Add($"[Kết quả sửa vượt trần không bị trần chặn] PO{po} op{op} {desc}: {res.Error}");
-                    if (!over && !ok && !res.Error.StartsWith("Không lưu")) fails.Add($"[Kết quả sửa trong trần bị từ chối] PO{po} op{op} {desc}: {res.Error}");
+                    if (!over && !ok && d17k == null && !res.Error.StartsWith("Không lưu")) fails.Add($"[Kết quả sửa trong trần bị từ chối] PO{po} op{op} {desc}: {res.Error}");
+                    if (d17k != null && ok) fails.Add($"[DONG17 Kết quả sửa lọt (chưa ghi đủ giờ sửa)] PO{po} op{op} {desc}");   // [DONG17-GHI-DU]
+                    if (d17k != null && !ok && !res.Error.Contains("ghi giờ sửa") && !res.Error.StartsWith("Không lưu")) fails.Add($"[DONG17 chặn sai lời] PO{po} op{op} {desc}: {res.Error}");
                     break;
                 }
                 case "form":   // [GN-FORM1] form "Giao / xử lý hàng" (hàm thật SaveFormAsync) — đáp án độc lập FormHelp: chứng từ + ô sổ; bị chặn thì y nguyên
@@ -1509,6 +1544,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                         var d99 = await svc.SaveFormAsync(r99);
                         if (d99.Ok || FormHelp.Docs(db, 1) != preDocs) fails.Add($"[Form quyền] PO{po} op{op} người ngoài nhóm lưu được / ghi dở: {desc}");
                     }
+                    await Dong17Prep(db, req, pos.Fresh, po, op); if (!over && FormHelp.Dong17Blocked(db, row, req, pos.Fresh) is string d17) { expErr = expErr == null ? d17 : ""; Inc("dong17.chan"); }   // [DONG17-GHI-DU]
                     if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
@@ -1594,6 +1630,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                     desc = $"xxn {g} {cell} vu={cs.Id} opt={opt} n={n} held={held} over={over} detect={vc.DetectGroupCode} lh={lhK} exp={expErr}";
                     var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
                     int kq0 = db.HandoverRepairResults.List.Count;
+                    await Dong17Prep(db, req, false, po, op); if (!over && FormHelp.Dong17Blocked(db, row, req, false) is string d17) { expErr = expErr == null ? d17 : ""; Inc("dong17.chan"); }   // [DONG17-GHI-DU]
                     if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
@@ -1722,6 +1759,7 @@ for (int po = startPo; po < startPo + poCount; po++)
                     desc = $"form23 {g} {cell} vu={cs.Id} p={pass}/{fail} to={suaTo} failTra={failTra}→{failTo} giu={giu} khoMoi={khoMoi} tuMoi={tuMoi} tgt={tgt} held={held} over={over} exp={expErr}";
                     var preDocs = FormHelp.Docs(db, 1); var preSig = ChuoiHelp.LedgerSig(row);
                     int tx0 = db.HandoverTransactions.List.Count, kq0 = db.HandoverRepairResults.List.Count;
+                    await Dong17Prep(db, req, false, po, op); if (!over && FormHelp.Dong17Blocked(db, row, req, false) is string d17) { expErr = expErr == null ? d17 : ""; Inc("dong17.chan"); }   // [DONG17-GHI-DU]
                     if (FormHelp.XxnNgBlocked(db, row, req) is string xnb) { expErr = expErr == null ? xnb : ""; Inc("xxnt3.chan"); }   // [XXN-T3 2026-12-14] chiếc khách NG ở KCS chỉ Trả khách
                     var res = await svc.SaveFormAsync(req);
                     ok = res.Ok;
@@ -3034,6 +3072,7 @@ async Task WhyAllCheck(AppDbContext db, HandoverLedgerService led, int po, int o
                         "KQSUA" => sim.Repairs.Any(x => x.Id == st.Id),   // [K5-VONG-SUA 05/11] trước rơi vào nhánh phiếu
                         "XNSUA" => sim.Repairs.Any(x => x.Checks.Any(c => c.Id == st.Id)),
                         "BU" => sim.Bu.Any(x => x.Id == st.Id),   // [KHACH-GUI-LAI]
+                        "XXNKQ" => sim.Xxns.Any(x => x.Id == st.Id),   // [XXN-GHI-NHO 2026-12-14]
                         _ => sim.Txs.Any(x => x.Id == st.Id),
                     };
                     if (!exists) { bad = $"bước {st.Kind}#{st.Id} trỏ chứng từ đã mất"; break; }
@@ -3110,6 +3149,7 @@ async Task WhyCheck(AppDbContext db, HandoverService svc, HandoverLedgerService 
         else if (st.Kind == "KQSUA") { var r = await svc.VoidRepairResultAsync(st.Id, "goi y", 1); okStep = r.Ok; lastErr = r.Error; }   // [GC-SUA-TAI-CHO]
         else if (st.Kind == "XNSUA") { var r = await svc.VoidRepairCheckAsync(st.Id, "goi y", 1); okStep = r.Ok; lastErr = r.Error; }   // [GC-SUA-TAI-CHO]
         else if (st.Kind == "BU") { var r = await svc.VoidReplacementAsync(st.Id, "goi y", 1); okStep = r.Ok; lastErr = r.Error; Inc("why.step.bu"); }   // [KHACH-GUI-LAI]
+        else if (st.Kind == "XXNKQ") { var r = await svc.VoidXxnResultAsync(st.Id, "goi y", 1); okStep = r.Ok; lastErr = r.Error; Inc("why.step.xxn"); }   // [XXN-GHI-NHO 2026-12-14]
         else { var r = await svc.VoidIssueAsync(st.Id, "goi y", 1, All); okStep = r.Ok; lastErr = r.Error; }
         if (!okStep) { fails.Add($"[GN-WHY bước gợi ý bị chặn] PO{po} op{opIdx} {desc} → {st.Kind} #{st.Id}: {lastErr}"); return; }
         Inc("why.step");
@@ -3145,6 +3185,7 @@ async Task<(bool Ok, string Error)> VoidRecvDeep(AppDbContext db, HandoverServic
         else if (st.Kind == "KQSUA") rs = await svc.VoidRepairResultAsync(st.Id, "goi y", 1);
         else if (st.Kind == "XNSUA") rs = await svc.VoidRepairCheckAsync(st.Id, "goi y", 1);
         else if (st.Kind == "BU") rs = await svc.VoidReplacementAsync(st.Id, "goi y", 1);   // [KHACH-GUI-LAI]
+        else if (st.Kind == "XXNKQ") rs = await svc.VoidXxnResultAsync(st.Id, "goi y", 1);   // [XXN-GHI-NHO 2026-12-14]
         else rs = await svc.VoidIssueAsync(st.Id, "goi y", 1, All);
         if (!rs.Ok) return rs;
         Inc("why.pre.deep");

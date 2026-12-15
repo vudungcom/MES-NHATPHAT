@@ -89,6 +89,9 @@ public static class RangBuocCore
         // ── [ACT-SL-VU 2026-12-12] WorkerActivityLogs.Qty (SQL 27): việc chung / dòng cũ NULL, giờ sửa có PO + vụ số nguyên ≥ 1 (WtsSaveService chặn ≤ 0 + số lẻ) ──
         A("CK_WorkerActivityLogs_Qty", "Qty", null, "việc chung / dòng cũ");
         A("CK_WorkerActivityLogs_Qty", "Qty", 1, "WtsSaveService [ACT-SL-VU] (số nguyên ≥ 1)");
+        // ── [DONG17-GHI-DU 2026-12-14] WorkerActivityLogs.ProcessGroup (SQL 29): việc chung / dòng cũ NULL, ghi giờ sửa có PO + vụ = bộ phận (GroupCodes) ──
+        A("CK_WorkerActivityLogs_ProcessGroup", "ProcessGroup", null, "việc chung / dòng cũ");
+        foreach (var g in groups) A("CK_WorkerActivityLogs_ProcessGroup", "ProcessGroup", g, "WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)");
         // ── [XXN-KH 2026-12-13] SQL 28: HandoverRepairResults.Kind (NULL = sửa + loại mục XXN) + bảng HandoverXxn (Kết quả XXN của KCS) ──
         A("CK_HandoverRepairResults_Kind", "Kind", null, "sửa thường / dòng cũ");
         foreach (var k in new[] { MES.Web.Data.Entities.HandoverRepairKind.Xxn, MES.Web.Data.Entities.HandoverRepairKind.XxnCho, MES.Web.Data.Entities.HandoverRepairKind.SuaCho })

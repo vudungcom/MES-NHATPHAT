@@ -42,6 +42,10 @@ async def main():
     st = post("/harness/g29-seed")
     ok(st.get("ok"), "Seed G29", st)
     mon = datetime.date.fromisoformat(st.get("monday", "2000-01-01"))
+    # [G29-NGAY-CO-DINH 2026-12-14] trước thứ Ba 17:00 HarnessG29 seed vào tuần TRƯỚC → bước mở "tuần này" (T7 / T8) bấm "Kỳ trước" 1 lần
+    td = datetime.date.today(); lui = mon < td - datetime.timedelta(days=td.weekday())
+    async def lui_ky(pg):
+        if lui: await pg.locator("button[aria-label='Kỳ trước']:visible").first.click(); await settle(pg, 2500)
     lbl = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"][mon.weekday()] + " " + mon.strftime("%d/%m")
     async with async_playwright() as p:
         br = await p.chromium.launch(); ctx = await br.new_context(viewport={"width": 1900, "height": 1300}); pg = await ctx.new_page()
@@ -122,6 +126,7 @@ async def main():
             await pg.click("button:has-text('Nhập WTS')"); await settle(pg, 1500)
             ok("bc=" not in pg.url, "T7 về Nhập WTS → địa chỉ bỏ bc", pg.url)
             await pg.click("button:has-text('WTS Report')"); await settle(pg, 3000)
+            await lui_ky(pg)   # [G29-NGAY-CO-DINH]
             v = await pg.locator("#rptSearch").input_value(); k = await kpis(pg)
             ok(v == "" and k[:5] == ["1.440", "990", "60", "0", "390"] and "tim" not in qs(pg.url), "T7 bấm lại WTS Report → tuần này, ô tìm trống (không đọc lại tim=HOP29 lúc mở trang)", (v, k, pg.url))
             await pg.click("button:has-text('Nhập WTS')"); await settle(pg, 1500)
@@ -141,6 +146,7 @@ async def main():
 
             print("STEP T8 địa chỉ rác")
             await pg.goto(BASE + "/hieu-suat-cong-nhan?bc=1&ky=xyz&ngay=abc&cn=999999&nhom=%3Cb%3E&tu=2026-99-01&tim=" + "x" * 300); await settle(pg, 3500)
+            await lui_ky(pg)   # [G29-NGAY-CO-DINH]
             k = await kpis(pg); body = await pg.locator("body").inner_text()
             names = " ".join(await pg.locator("table a").all_inner_texts())
             ok(k[:5] == ["1.440", "990", "60", "0", "390"] and "Công nhân A29" in names and "Công nhân B29" in names and not [a for a in await pg.locator("div.alert-warning").all_inner_texts() if a.strip()],

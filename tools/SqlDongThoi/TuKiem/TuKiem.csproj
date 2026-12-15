@@ -15,6 +15,7 @@
     <Compile Include="../../../MES.Web/Services/PoGuard.cs" />
     <Compile Include="../../../MES.Web/Services/PermCheck.cs" />
     <Compile Include="../../../MES.Web/Services/WtsSaveService.cs" />
+    <Compile Include="../../../MES.Web/Services/SuaGhiGio.cs" />   <!-- [DONG17-GHI-DU 2026-12-14] -->
     <Compile Include="../../../MES.Web/Services/NgCaseService.cs" />
     <Compile Include="../../../MES.Web/Services/KhPlanService.cs" />
     <Compile Include="../../../MES.Web/Services/KhoVatLieuService.cs" />

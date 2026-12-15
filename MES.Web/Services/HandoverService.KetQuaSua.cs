@@ -98,6 +98,12 @@ namespace MES.Web.Services
         public static bool CanVoidRepairCheck(int checkedBy, int userId, IReadOnlyCollection<string> editGroups)
             => checkedBy == userId || editGroups.Contains(RepairCheckGroup);
 
+        /// <summary>[DONG17-GHI-DU 2026-12-14] Form "Giao / xử lý hàng": (vụ, bộ phận) → (áp luật, đã ghi giờ sửa, còn được bấm Kết quả sửa) — chỉ hiển thị.</summary>
+        public Task<Dictionary<(long Case, string Group), (bool ApDung, decimal DaGhi, decimal ConCho)>> SuaGhiGioTheoPoAsync(int khPlanDetailId)
+            => SuaGhiGio.TheoPoAsync(_db, khPlanDetailId);
+        /// <summary>[DONG17-GHI-DU] Có mốc áp luật (form báo sớm lỗi mới phát hiện).</summary>
+        public Task<bool> SuaGhiGioBatAsync() => SuaGhiGio.BatAsync(_db);
+
         // ----------------------------------------------------------------
         // Ghi Kết quả sửa
         // ----------------------------------------------------------------
@@ -224,6 +230,15 @@ namespace MES.Web.Services
             var (max, ex) = HandoverLedgerService.RepairCap(row, groupCode, sourceCell, ngCaseId);
             if (qtyPass + qtyFail > max)
                 return (false, $"Ô {HandoverCell.Label(sourceCell)}: tối đa {max:0.##} ({ex.Title}{(string.IsNullOrEmpty(ex.Arithmetic) ? "" : ": " + ex.Arithmetic)}). Không thể ghi {qtyPass + qtyFail:0.##}.");
+            // [DONG17-GHI-DU 2026-12-14] "ghi đủ giờ sửa mới giao" (khách 12/12 Câu hỏi 6.1 A / 6.3 A): sửa thường + 3a (SUACHO) — đạt + chưa đạt
+            //   ≤ Σ Số lượng bộ phận đã ghi giờ sửa của vụ − Σ Kết quả sửa trước (SuaGhiGio). Kho không chặn (6.2 A); XXN 1 OK / 3b không ghi giờ.
+            //   Chỉ vụ tạo từ mốc (6.4: vụ trước giữ như cũ); Workflow OFF không chặn (form không có kênh cảnh báo). Dưới khoá PO (ghi giờ cùng khoá).
+            if (row.ApplyWorkflow && groupCode != "KHO" && ngCaseId is long gdCs && SuaGhiGio.KindTinh(kind) && await SuaGhiGio.ApDungAsync(_db, gdCs))
+            {
+                var (gdGhi, _, gdCon) = await SuaGhiGio.TinhAsync(_db, gdCs, groupCode);
+                if (qtyPass + qtyFail > gdCon)
+                    return (false, SuaGhiGio.SuaVuotMsg(gdCs, groupCode, gdGhi, gdCon, qtyPass + qtyFail));
+            }
 
             var nowRep = DateTime.Now;   // [N17-KCS-BO] dòng tự xác nhận cùng giờ với Kết quả sửa (sổ cắt theo thời gian thấy cả 2 cùng lúc)
             var repRow = new HandoverRepairResult

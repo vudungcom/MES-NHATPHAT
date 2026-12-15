@@ -29,6 +29,7 @@
 #     M29B chạy 450 + dừng 60 → 4,5 %, 53,6 %, rảnh lúc có người 840 − 450 − 60 = 330. Trang ngày M29A ngày 1: 180 / 1440 = 12.5 %.
 #     Rà độc lập 22/11: ngày / giờ chưa tới KHÔNG tính → mẫu % 24h tuần này = phút từ thứ Hai 00:00 tới bây giờ (pct_set). Chạy thứ Hai trước 17:00
 #     thì dữ liệu ngày 1 sau giờ hiện tại chưa tính → M1 / M4 có thể lệch (dữ liệu seed theo thứ Hai tuần này) — chạy lại ngày khác.
+#     → [G29-NGAY-CO-DINH 14/12] HẾT phụ thuộc ngày: trước thứ Ba 17:00 seed vào tuần trước + driver bấm "Kỳ trước" (lui_ky).
 #     M5: thêm máy M29T bộ phận TARO (HarnessG29) để ô Bộ phận GC phải loại nó.
 #     STEP M5 [G31-LOC-NHOM] ô Bộ phận GC · M6 nút Năm (bảng Máy × tháng) · R7 [G31-LOC-NHOM] ô Nhóm WTS Report (thêm người KCS qua
 #     /harness/g31-seed, K31 việc 11–13 qua nghỉ trưa đã lưu: Gia công giữ 1.440 / 990 / 60 / 390, KCS = 480 / 0 / 60 / 420). Bản Gói 30 (6dc3153): M1 / M3 / M4 / M5 / M6 / R7 SAI. Nguồn: HÙNG 22/11 08:58 + 09:03 + 11:58.
@@ -68,6 +69,11 @@ async def main():
     st = post("/harness/g29-seed")
     ok(st.get("ok"), "Seed G29", st)
     mon = datetime.date.fromisoformat(st.get("monday", "2000-01-01"))
+    # [G29-NGAY-CO-DINH 2026-12-14] trước thứ Ba 17:00 HarnessG29 seed vào tuần TRƯỚC → trang mở tuần này phải lùi 1 kỳ (nút "Kỳ trước")
+    td = datetime.date.today(); lui = mon < td - datetime.timedelta(days=td.weekday())
+    print(f"  (ngày 1 = {mon.isoformat()}{' — tuần trước, lùi 1 kỳ' if lui else ''})")
+    async def lui_ky(pg):
+        if lui: await pg.locator("button[aria-label='Kỳ trước']:visible").first.click(); await pg.wait_for_timeout(2500)
     async with async_playwright() as p:
         br = await p.chromium.launch(); ctx = await br.new_context(); pg = await ctx.new_page()
         await pg.set_viewport_size({"width": 1900, "height": 1300})
@@ -77,6 +83,7 @@ async def main():
             await pg.goto(BASE + "/hieu-suat-cong-nhan"); await pg.wait_for_timeout(3000)
             print("STEP R1 G29-RPT — tất cả công nhân, tuần này")
             await pg.click("button:has-text('WTS Report')"); await pg.wait_for_timeout(2500)
+            await lui_ky(pg)   # [G29-NGAY-CO-DINH]
             k = await kpis(pg)
             ok(k == ["1.440", "990", "60", "0", "390", "251 / 1"], "R1 ô số tuần: giờ chuẩn 1.440 (1.050 + 390) / 990 / 60 / 390 / 251 / 1", k)
             body = await pg.locator("body").inner_text()
@@ -149,6 +156,7 @@ async def main():
             print("STEP M1 G31-HSM-24H — Hiệu suất máy tuần, 24h không ca")
             await pg.goto(BASE + "/hieu-suat-may"); await pg.wait_for_timeout(3000)
             await pg.click("button:has-text('Tuần')"); await pg.wait_for_timeout(3000)
+            await lui_ky(pg)   # [G29-NGAY-CO-DINH]
             body = await pg.locator("body").inner_text()
             ok(await pg.locator("#kyCa").count() == 0 and "máy không chia ca" in body and "Xưởng không ai khai WTS" in body,
                "M1 [G31] không còn ô Ca; có 'máy không chia ca' + phần 'Xưởng không ai khai WTS'", body[:600])
@@ -207,6 +215,7 @@ async def main():
             st2 = post("/harness/g31-seed"); ok(st2.get("ok"), "Seed G31", st2)
             await pg.goto(BASE + "/hieu-suat-cong-nhan"); await pg.wait_for_timeout(3000)
             await pg.click("button:has-text('WTS Report')"); await pg.wait_for_timeout(2500)
+            await lui_ky(pg)   # [G29-NGAY-CO-DINH]
             body = await pg.locator("body").inner_text()
             ok("Công nhân K31" in body, "R7 tất cả nhóm: có Công nhân K31 (KCS)", body[:400])
             await pg.select_option("#rptGroup", label="Gia công"); await pg.wait_for_timeout(1500)

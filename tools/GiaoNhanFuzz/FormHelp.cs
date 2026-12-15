@@ -348,6 +348,42 @@ public static class FormHelp
 
     /// <summary>[XXN-T3 2026-12-14] Đáp án độc lập (đọc bảng HandoverXxns + phiếu): Workflow ON, KCS ô Hàng lỗi, vụ có chiếc khách trả lời NG chưa trả khách →
     ///   thao tác khác Trả khách / Giữ lại chỉ được ≤ đang giữ − số đó. Trả lời đoạn chữ phải có trong lời chặn, null = không chặn theo luật này.</summary>
+    /// <summary>[DONG17-GHI-DU 2026-12-14] Đáp án độc lập (đọc bảng, không gọi SuaGhiGio): Workflow ON, bộ phận ≠ Kho, Kết quả sửa loại tính (nút Sửa; XXN 3a)
+    ///   của vụ tạo từ mốc: đạt + chưa đạt ≤ Σ Số lượng ghi giờ (bộ phận, vụ) − Σ Kết quả sửa trước. Lỗi mới (vụ sinh trong lần lưu) chưa ghi giờ được → chặn.
+    ///   Nguồn: KHÁCH 12/12 Câu hỏi 6 (6.1–6.3 A); HÙNG 14/12 16:43.</summary>
+    public static string? Dong17Blocked(AppDbContext db, LedgerRow row, FormGiaoRequest req, bool fresh)
+    {
+        var moc = db.SystemSettings.List.FirstOrDefault(x => x.SettingKey == "Dong17.ApDungTu")?.SettingValue;
+        if (moc == null || !DateTime.TryParse(moc, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var mocD)) return null;
+        if (!row.ApplyWorkflow || req.Group == "KHO") return null;
+        decimal want = req.Action == HandoverForm.ASua ? req.Pass + (fresh ? 0 : req.Fail)   // lỗi mới: chiếc chưa đạt ở lại ô Hàng lỗi (không ghi Kết quả sửa)
+                     : req.Action == HandoverForm.AXxn && req.XxnOpt == HandoverForm.XxnSauA ? req.Qty : 0;
+        if (want <= 0) return null;
+        if (fresh) return "ghi giờ sửa";   // vụ sinh cùng lần lưu: chưa có giờ nào ghi cho vụ này
+        if (req.CaseId is not long c || c <= 0) return null;
+        var vu = db.NgCases.List.FirstOrDefault(x => x.NgCaseId == c);
+        if (vu == null || vu.CreatedAt < mocD) return null;
+        var ghi = db.WorkerActivityLogs.List.Where(a => !a.IsVoided && a.NgCaseId == c && a.ProcessGroup == req.Group && a.Qty != null).Sum(a => a.Qty!.Value);
+        var sua = db.HandoverRepairResults.List.Where(r => !r.IsVoided && r.NgCaseId == c && r.GroupCode == req.Group && (r.Kind == null || r.Kind == HandoverRepairKind.SuaCho))
+            .Sum(r => r.QtyPass + r.QtyFail);
+        return want > ghi - sua ? "ghi giờ sửa" : null;
+    }
+
+    /// <summary>[DONG17-GHI-DU] Bộ kiểm ghi giờ sửa thẳng vào bảng (như người đã ghi ở Nhập WTS) đủ <paramref name="n"/> chiếc cho (vụ, bộ phận).</summary>
+    public static void Dong17Ghi(AppDbContext db, long caseId, string group, decimal n)
+    {
+        if (n <= 0) return;
+        var id = db.WorkerActivityLogs.List.Count == 0 ? 1 : db.WorkerActivityLogs.List.Max(a => a.ActivityLogId) + 1;
+        var t = DateTime.Today.AddHours(1).AddMinutes(id % 600);
+        db.WorkerActivityLogs.List.Add(new WorkerActivityLog { ActivityLogId = id, WorkerId = 1, WorkDate = DateOnly.FromDateTime(DateTime.Today), StartTime = t, EndTime = t.AddMinutes(1),
+            WtsCode = "SUA", WtsName = "Sửa hàng (bộ kiểm)", RefKhPlanDetailId = 1, NgCaseId = caseId, Qty = n, ProcessGroup = group, CreatedAt = DateTime.Now });
+    }
+
+    /// <summary>[DONG17-GHI-DU] Còn chờ sửa (vụ, bộ phận) tính tay.</summary>
+    public static decimal Dong17Con(AppDbContext db, long caseId, string group)
+        => db.WorkerActivityLogs.List.Where(a => !a.IsVoided && a.NgCaseId == caseId && a.ProcessGroup == group && a.Qty != null).Sum(a => a.Qty!.Value)
+         - db.HandoverRepairResults.List.Where(r => !r.IsVoided && r.NgCaseId == caseId && r.GroupCode == group && (r.Kind == null || r.Kind == HandoverRepairKind.SuaCho)).Sum(r => r.QtyPass + r.QtyFail);
+
     public static string? XxnNgBlocked(AppDbContext db, LedgerRow row, FormGiaoRequest req)
     {
         if (!row.ApplyWorkflow || req.Group != "KCS" || req.Pos != "TONLOI" || req.CaseId is not long c || c <= 0) return null;

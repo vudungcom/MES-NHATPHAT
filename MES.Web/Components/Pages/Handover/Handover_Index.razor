@@ -511,7 +511,7 @@ else
       Bản cũ của 3 modal còn trong git (trước commit [GN-FORM1]). ── *@
 @if (_showFormModal && _selectedRow != null)
 {
-    <GiaoXuLyModal Row="_selectedRow" Groups="_myEditGroups" UserId="_currentUserId" Cats="_ngCats"
+    <GiaoXuLyModal Row="_selectedRow" Groups="_myEditGroups" UserId="_currentUserId" Cats="_ngCats" GhiGio="_ghiGio" GhiGioOn="_ghiGioOn"
                    OnClose="CloseModals" OnSaved="OnFormSavedAsync" OnFailed="OnFormFailedAsync" />
 }
 
@@ -1492,8 +1492,8 @@ else
         ? "Kho không giữ hàng đã sửa chờ trả: hàng lỗi đã xử lý về Kho tính là phôi còn."
         : "Theo quy trình Excel Kho không nhận / giao Hàng Sửa (ô có số khi có nhóm gửi Kho sửa). Phôi lỗi ở Kho đi bằng ô Hàng lỗi (gửi nhờ sửa, huỷ, trả khách)."; // [GN-ROUTE-FREE]
 
-    static string StepKind(string k) => k switch { "PHOI" => "Phôi", "GIAO" => "Giao", "NHAN" => "Nhận", "WTS" => "WTS", "DONG" => "Huỷ phần còn", "BAOLOI" => "Báo lỗi", "KQSUA" => "Kết quả sửa", "XNSUA" => "KCS xác nhận", "BU" => "Khách gửi bù", _ => k };   // [KHACH-GUI-LAI 2026-11-11] + BU   // [GN-VOID-RULE] + DONG; [GN-NG-AFTER] + BAOLOI; [GC-SUA-TAI-CHO] + KQSUA / XNSUA
-    static string StepBadge(string k) => k switch { "PHOI" => "bg-warning text-dark", "GIAO" => "bg-primary", "NHAN" => "bg-success", "WTS" => "bg-info text-dark", "BAOLOI" => "bg-danger", "KQSUA" => "bg-success", "XNSUA" => "bg-success", "BU" => "bg-warning text-dark", _ => "bg-secondary" };
+    static string StepKind(string k) => k switch { "PHOI" => "Phôi", "GIAO" => "Giao", "NHAN" => "Nhận", "WTS" => "WTS", "DONG" => "Huỷ phần còn", "BAOLOI" => "Báo lỗi", "KQSUA" => "Kết quả sửa", "XNSUA" => "KCS xác nhận", "BU" => "Khách gửi bù", "XXN" => "Kết quả XXN", _ => k };   // [XXN-GHI-NHO 2026-12-14] + XXN (trước hiện chữ mã "XXN" nền xám)   // [KHACH-GUI-LAI 2026-11-11] + BU   // [GN-VOID-RULE] + DONG; [GN-NG-AFTER] + BAOLOI; [GC-SUA-TAI-CHO] + KQSUA / XNSUA
+    static string StepBadge(string k) => k switch { "PHOI" => "bg-warning text-dark", "GIAO" => "bg-primary", "NHAN" => "bg-success", "WTS" => "bg-info text-dark", "BAOLOI" => "bg-danger", "KQSUA" => "bg-success", "XNSUA" => "bg-success", "BU" => "bg-warning text-dark", "XXN" => "bg-warning text-dark", _ => "bg-secondary" };   // [XXN-GHI-NHO]
 
     // =================================================================
     // Chi tiết 1 PO (dưới các dòng B): ô đang giữ, làm hộ, NC, mã CV, cân bằng, cảnh báo
@@ -1964,10 +1964,16 @@ else
     // =================================================================
     bool _showFormModal;
 
-    void OpenIssueModal(LedgerRow row)
+    // [DONG17-GHI-DU 2026-12-14] số "đã ghi giờ sửa · còn được bấm Kết quả sửa" theo (vụ, bộ phận) cho form — chỉ hiển thị (máy chủ kiểm lại lúc lưu).
+    Dictionary<(long Case, string Group), (bool ApDung, decimal DaGhi, decimal ConCho)> _ghiGio = new();
+    bool _ghiGioOn;
+
+    async Task OpenIssueModal(LedgerRow row)
     {
         _selectedRow   = row;
         _modalError    = "";
+        try { _ghiGio = await HandoverSvc.SuaGhiGioTheoPoAsync(row.KhPlanDetailId); _ghiGioOn = await HandoverSvc.SuaGhiGioBatAsync(); }
+        catch (Exception ex) { _ghiGio = new(); _ghiGioOn = false; Logger.LogWarning(ex, "[DONG17-GHI-DU] đọc số ghi giờ sửa PO {Id}", row.KhPlanDetailId); }   // chỉ hiển thị: lỗi thì form không hiện dòng này
         _showFormModal = true;
     }
 

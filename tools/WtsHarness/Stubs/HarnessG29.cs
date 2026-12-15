@@ -10,7 +10,10 @@ using MES.Web.Services;
 
 public static class HarnessG29
 {
-    public static DateTime Monday => DateTime.Today.AddDays(-(((int)DateTime.Today.DayOfWeek + 6) % 7));
+    // [G29-NGAY-CO-DINH 2026-12-14] Ngày 1 = thứ Hai tuần này CHỈ khi đã qua thứ Ba 17:00 (ngày 2 kết thúc) — trước đó lấy thứ Hai TUẦN TRƯỚC
+    //   (trang Hiệu suất máy không tính giờ chưa tới → chạy thứ Hai / sáng thứ Ba bị lệch M1–M4). drive_g29 / drive_tab đọc "monday" trả về
+    //   và lùi 1 kỳ khi ngày 1 thuộc tuần trước. Nguồn: CLAUDE hồi quy 14/12 (drive_g29 7 SAI thứ Hai); HÙNG 14/12 19:40 "sửa phép kiểm phụ thuộc ngày".
+    public static DateTime Monday { get { var m = DateTime.Today.AddDays(-(((int)DateTime.Today.DayOfWeek + 6) % 7)); return DateTime.Now < m.AddDays(1).AddHours(17) ? m.AddDays(-7) : m; } }
 
     public static async Task<object> SeedAsync(AppDbContext db)
     {

@@ -5507,7 +5507,11 @@ else
         var ids = _allRows.Select(r => r.KhPlanDetailId).ToHashSet();
         var withCase = await Db.NgCases.AsNoTracking().Select(c => c.KhPlanDetailId).Distinct().ToListAsync();
         _actLedgers = await LedgerSvc.GetLedgerForDetailsAsync(withCase.Where(ids.Contains).ToList());
+        _actCon = await SuaGhiGio.ConChoTheoPoAsync(Db, _actLedgers.Keys.ToList(), _act?.ActivityLogId);   // [DONG17-GHI-DU] còn chờ sửa (dòng đang sửa không tính)
     }
+    /// <summary>[DONG17-GHI-DU 2026-12-14] (vụ, bộ phận) → Số lượng đã ghi giờ chưa bấm Kết quả sửa (vụ áp luật "ghi đủ giờ sửa mới giao") — chỉ hiển thị.</summary>
+    private Dictionary<(long Case, string Group), decimal> _actCon = new();
+    private decimal ActConOf(long caseId, List<string> groups) => groups.Select(g => Math.Max(0, _actCon.GetValueOrDefault((caseId, g)))).DefaultIfEmpty(0).Max();
     private List<string> ActGroupsNow()
     {
         bool admin = _groupCode == "ADMIN";
@@ -5537,14 +5541,15 @@ else
         }
         long? keep = _act.RefId == _act.SavedRefId ? _act.SavedCaseId : null;   // dòng đang sửa: vụ đã lưu vẫn hiện
         _act.Cases = _act.AllCases.Where(c => _act.Held.ContainsKey(c.Id) || _act.PoOff || c.Id == keep)
-            .Select(c => (c.Id, c.Label + (_act.Held.TryGetValue(c.Id, out var q) ? $" · đang giữ {q:0.##}" : c.Id == keep ? " · đã lưu" : " · không giữ")))
+            .Select(c => (c.Id, c.Label + (_act.Held.TryGetValue(c.Id, out var q) ? $" · đang giữ {q:0.##}" + (ActConOf(c.Id, groups) is decimal cc && cc > 0 ? $" · đã ghi giờ {cc:0.##}" : "") : c.Id == keep ? " · đã lưu" : " · không giữ")))   // [DONG17-GHI-DU] + đã ghi giờ chưa sửa
             .ToList();
         if (_act.NgCaseId != null && !_act.Cases.Any(c => c.Id == _act.NgCaseId)) _act.NgCaseId = null;
         if (_act.Held.Count == 0)
             _act.HeldNote = $"{WtsSaveService.ActGroupText(groups)} không giữ hàng lỗi nào của PO này (ô Hàng lỗi / Hàng sửa)"
                           + (_act.PoOff ? " — PO Workflow OFF: vẫn chọn được vụ, lưu sẽ cảnh báo." : " — chỉ ghi giờ sửa cho PO bộ phận mình đang giữ hàng lỗi.");
     }
-    private string ActQtyHint => _act?.NgCaseId is long hc && _act.Held.TryGetValue(hc, out var hq) ? $"tối đa {hq:0.##}" : "";
+    private string ActQtyHint => _act?.NgCaseId is long hc && _act.Held.ContainsKey(hc) && _act.RefId is int hr && _actLedgers.TryGetValue(hr, out var hl)
+        ? $"tối đa {WtsSaveService.ActRoom(hl, hc, ActGroupsNow(), _actCon):0.##}" : "";   // [DONG17-GHI-DU] trước: số đang giữ — nay trừ số đã ghi giờ chưa bấm Kết quả sửa
     private void OnActQtyChanged(ChangeEventArgs e) { if (_act == null) return; _act.QtyText = (e.Value?.ToString() ?? "").Trim(); ActTouched(); }
 
     private async Task OpenActivityEditAsync(WtsRow row)

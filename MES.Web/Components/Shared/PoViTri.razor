@@ -97,12 +97,12 @@
 
     static string KindLabel(string k) => k switch
     {
-        "PHOI" => "Phôi", "GIAO" => "Giao", "NHAN" => "Nhận", "WTS" => "WTS", "DONG" => "Huỷ phần còn", "BAOLOI" => "Báo lỗi", "KQSUA" => "Kết quả sửa", "XNSUA" => "KCS xác nhận", "BU" => "Khách gửi bù", _ => k   // [GC-SUA-TAI-CHO] · [KHACH-GUI-LAI] + BU (rà độc lập Gói 14 L1)
+        "PHOI" => "Phôi", "GIAO" => "Giao", "NHAN" => "Nhận", "WTS" => "WTS", "DONG" => "Huỷ phần còn", "BAOLOI" => "Báo lỗi", "KQSUA" => "Kết quả sửa", "XNSUA" => "KCS xác nhận", "BU" => "Khách gửi bù", "XXN" => "Kết quả XXN", _ => k   // [XXN-GHI-NHO 2026-12-14] + XXN · [GC-SUA-TAI-CHO] · [KHACH-GUI-LAI] + BU (rà độc lập Gói 14 L1)
     };
 
     static string KindBadge(string k) => k switch
     {
-        "PHOI" => "bg-warning text-dark", "GIAO" => "bg-primary", "NHAN" => "bg-success", "WTS" => "bg-info text-dark", "BAOLOI" => "bg-danger", "KQSUA" => "bg-success", "XNSUA" => "bg-success", "BU" => "bg-warning text-dark", _ => "bg-secondary"
+        "PHOI" => "bg-warning text-dark", "GIAO" => "bg-primary", "NHAN" => "bg-success", "WTS" => "bg-info text-dark", "BAOLOI" => "bg-danger", "KQSUA" => "bg-success", "XNSUA" => "bg-success", "BU" => "bg-warning text-dark", "XXN" => "bg-warning text-dark", _ => "bg-secondary"   // [XXN-GHI-NHO]
     };
 
     private RenderFragment PlaceBox(HandoverLedgerService.WhereSummary w, string place) => __builder =>

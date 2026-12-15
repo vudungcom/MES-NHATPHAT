@@ -51,6 +51,10 @@ public class WorkerActivityLog
     //   null = việc chung / dòng ghi trước bản này. Nguồn: KHÁCH 12/12 (Câu hỏi 2 A + 3 A, giới hạn "đang giữ"); HÙNG 12/12 14:25.
     /// <summary>Số chiếc sửa trong khoảng giờ (chỉ khi có PO + vụ) — null = việc chung / dòng cũ.</summary>
     public decimal? Qty { get; set; }
+    // [DONG17-GHI-DU 2026-12-14] Bộ phận của dòng (KHO / GC / HTSP / KCS / PKG) chốt lúc lưu = bộ phận đang giữ vụ (SQL 29, CHECK).
+    //   Cộng dồn Số lượng theo (bộ phận, vụ) để "ghi đủ giờ sửa mới giao" (SuaGhiGio). null = dòng cũ / việc chung — không tính.
+    [MaxLength(20)]
+    public string? ProcessGroup { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 

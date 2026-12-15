@@ -360,6 +360,158 @@ public static class ViecScen
             Ok(!a5.Ok && a5.ErrorMsg!.Contains("không giữ chiếc nào"), "K14 sửa dòng giữ nguyên PO + vụ + Số lượng nhưng đổi mã sang KCS (không giữ) → kiểm lại, chặn", a5.ErrorMsg);
         }
 
+        // [DONG17-GHI-DU 2026-12-14] Dòng 17 "ghi đủ giờ sửa mới giao" + cộng dồn Số lượng theo (bộ phận, vụ) — KHÁCH 12/12 Câu hỏi 6 (6.1–6.4 A); HÙNG 14/12 16:43 cho tự quyết.
+        //   Đáp án tính tay (không gọi SuaGhiGio.Tinh*): còn chờ sửa = Σ Số lượng ghi giờ (bộ phận, vụ) − Σ Kết quả sửa (đạt + chưa đạt) của bộ phận cho vụ.
+        Console.WriteLine("[X10] DONG17 — chưa ghi giờ thì không bấm Kết quả sửa; ghi giờ cộng dồn ≤ đang giữ; Kết quả sửa ≤ còn chờ sửa; huỷ / sửa ghi giờ không làm âm");
+        {
+            var db = await SeedAsync(); var s = WtsScen.Svc(db); var hs = new HandoverService(db);
+            db.SystemSettings.List.Add(new SystemSetting { SettingKey = SuaGhiGio.KeyMoc, SettingValue = D.ToString("yyyy-MM-ddTHH:mm:ss") });   // mốc = 00:00 hôm nay → vụ tạo hôm nay áp luật
+            db.Fixup();
+            var g1 = WtsScen.Gc(); g1.Rows.Add(WtsScen.Row(1, 2, 3, D.AddHours(6), D.AddHours(7), cat: 1)); var rg = await s.SaveGroupAsync(g1); db.Fixup();
+            var v = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId;
+            async Task<string?> RepTgt() => HandoverForm.RepairTarget((await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!, v, "GC");
+            var so0 = await SoPo(db, 1);
+            var k1 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 1, 0, await RepTgt(), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(rg.Ok && !k1.Ok && k1.Error == SuaGhiGio.SuaVuotMsg(v, "GC", 0, 0, 1) && k1.Error.Contains(SuaGhiGio.LblGiuLai) && await SoPo(db, 1) == so0
+               && !db.HandoverRepairResults.List.Any(),
+               "D1 vụ mới (sau mốc), Gia công giữ 3, chưa ghi giờ sửa → Kết quả sửa 1 bị chặn, không ghi gì; lời báo chỉ ghi giờ trước + lỗi mới chọn Giữ lại", rg.ErrorMsg + " | " + k1.Error);
+            var r2 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 2)); db.Fixup();
+            var a2 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            Ok(r2.Ok && a2.Qty == 2 && a2.ProcessGroup == "GC", "D2 ghi giờ sửa 2 → lưu, dòng ghi bộ phận GC", r2.ErrorMsg);
+            var r3 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(10), D.AddHours(11), po: 1, vu: v, qty: 2));
+            Ok(!r3.Ok && r3.ErrorMsg == SuaGhiGio.GhiVuotMsg(v, "GC", 3, 2) && r3.ErrorMsg.Contains("tối đa 1"),
+               "D3 cộng dồn: đã ghi 2, Gia công giữ 3 → ghi thêm 2 bị chặn (tối đa 1)", r3.ErrorMsg);
+            var r4 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(10), D.AddHours(11), po: 1, vu: v, qty: 1)); db.Fixup();
+            Ok(r4.Ok, "D4 ghi thêm 1 → lưu (đủ 3 = đang giữ)", r4.ErrorMsg);
+            var r4b = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(11), D.AddHours(12), po: 1, vu: v, qty: 1));
+            Ok(!r4b.Ok && r4b.ErrorMsg!.Contains("tối đa 0") && r4b.ErrorMsg.Contains("Bấm Kết quả sửa"), "D4b đã ghi đủ 3 → ghi thêm 1 bị chặn, chỉ bấm Kết quả sửa", r4b.ErrorMsg);
+            var k5 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 2, 0, await RepTgt(), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            var L5 = (await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!;
+            Ok(k5.Ok && L5.CaseHeld(v, "GC", HandoverCell.Loi) == 1, "D5 Kết quả sửa đạt 2 ≤ còn chờ 3 → lưu; Gia công còn giữ 1", k5.Error);
+            var tp = await SuaGhiGio.TheoPoAsync(db, 1);
+            Ok(tp.TryGetValue((v, "GC"), out var tv) && tv.ApDung && tv.DaGhi == 3 && tv.ConCho == 1 && !tp.ContainsKey((v, "KHO")),
+               "D5b số cho form: áp luật · đã ghi 3 · còn được bấm 1; Kho không có dòng", tp.TryGetValue((v, "GC"), out var tv2) ? tv2.ToString() : "không có");
+            // D6 huỷ dòng ghi 2: còn ghi 1 < đã bấm 2 → chặn
+            var vd6 = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = a2.ActivityLogId, UserId = UGc }); db.Fixup();
+            Ok(!vd6.Ok && vd6.ErrorMsg == SuaGhiGio.HuyAmMsg(v, "GC", 2, 1) && !db.WorkerActivityLogs.List.Single(a => a.ActivityLogId == a2.ActivityLogId).IsVoided,
+               "D6 huỷ dòng ghi giờ 2 (còn 1 < đã bấm Kết quả sửa 2) → chặn, dòng còn hiệu lực", vd6.ErrorMsg);
+            // D7 sửa dòng 2 → 1: còn 1 + 1 = 2 ≥ 2 → lưu (dòng mới giữ bộ phận GC); sửa tiếp 1 → đổi ngày giờ giữ nguyên → lưu
+            var r7 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 1, edit: a2.ActivityLogId)); db.Fixup();
+            var a7 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            Ok(r7.Ok && a7.Qty == 1 && a7.ProcessGroup == "GC", "D7 sửa dòng ghi 2 → 1 (còn ghi 2 = đã bấm 2) → lưu", r7.ErrorMsg);
+            var a4 = db.WorkerActivityLogs.List.Single(a => !a.IsVoided && a.ActivityLogId != a7.ActivityLogId && a.NgCaseId == v);
+            var r7b = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(10), D.AddHours(11), po: 1, vu: v, qty: 1, notes: "giữ số", edit: a4.ActivityLogId)); db.Fixup();
+            Ok(r7b.Ok, "D7b sửa ghi chú, giữ nguyên PO + vụ + Số lượng + mã → lưu (không kiểm lại)", r7b.ErrorMsg);
+            var k8 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 1, 0, await RepTgt(), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(!k8.Ok && k8.Error == SuaGhiGio.SuaVuotMsg(v, "GC", 2, 0, 1) && !k8.Error.Contains(SuaGhiGio.LblGiuLai),
+               "D8 đã ghi 2 = đã bấm 2 → Kết quả sửa thêm 1 bị chặn", k8.Error);
+            // D9 huỷ Kết quả sửa rồi huỷ được dòng ghi giờ
+            var rep = db.HandoverRepairResults.List.Single(x => !x.IsVoided);
+            var vr = await hs.VoidRepairResultAsync(rep.HandoverRepairResultId, "kiểm D9", 1); db.Fixup(); db.ChangeTracker.Clear();
+            var vd9 = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = a7.ActivityLogId, UserId = UGc }); db.Fixup();
+            Ok(vr.Ok && vd9.Ok && db.WorkerActivityLogs.List.Single(a => a.ActivityLogId == a7.ActivityLogId).IsVoided, "D9 huỷ Kết quả sửa trước → huỷ dòng ghi giờ được", vr.Error + " | " + vd9.ErrorMsg);
+            var k9 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 2, 0, await RepTgt(), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(!k9.Ok && k9.Error == SuaGhiGio.SuaVuotMsg(v, "GC", 1, 1, 2), "D9b còn ghi 1 → Kết quả sửa 2 bị chặn (sau huỷ, số tính lại đúng)", k9.Error);
+        }
+
+        Console.WriteLine("[X11] DONG17 — ô Hàng sửa (sửa chưa đạt cũng tính, 6.3 A); Workflow OFF; vụ trước mốc; không có mốc");
+        {
+            var db = await SeedAsync(); var s = WtsScen.Svc(db); var hs = new HandoverService(db);
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 5, CategoryCode = "HTV", CategoryName = "Sửa HTSP", TaskCode = "HS", TaskName = "Sửa hàng HTSP", IsActive = true });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 3, CategoryCode = "HTV", ProcessGroup = "HTSP" });
+            db.SystemSettings.List.Add(new SystemSetting { SettingKey = SuaGhiGio.KeyMoc, SettingValue = D.ToString("yyyy-MM-ddTHH:mm:ss") });
+            db.Fixup();
+            var g1 = WtsScen.Gc(); g1.Rows.Add(WtsScen.Row(1, 2, 3, D.AddHours(6), D.AddHours(7), cat: 1)); await s.SaveGroupAsync(g1); db.Fixup();
+            var v = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId;
+            var iss = await hs.IssueByCellAsync(1, "GC", "HTSP", 2, 1, "LOI", false, "SUA", ngCaseId: v); db.Fixup();
+            var rcv = await hs.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 2, 0, null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            var k1 = await hs.CreateRepairResultAsync(1, "HTSP", HandoverCell.Sua, v, 0, 1, null, null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(iss.Ok && rcv.Ok && !k1.Ok && k1.Error == SuaGhiGio.SuaVuotMsg(v, "HTSP", 0, 0, 1), "E1 HTSP giữ 2 ô Hàng sửa, chưa ghi giờ → sửa chưa đạt 1 cũng bị chặn (6.3 A)", $"{iss.Error} {rcv.Error} | {k1.Error}");
+            var a1 = await s.SaveActivityAsync(Req(1, "HS", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 2)); db.Fixup();
+            var ga = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            var k2 = await hs.CreateRepairResultAsync(1, "HTSP", HandoverCell.Sua, v, 1, 1, null, null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(a1.Ok && ga.ProcessGroup == "HTSP" && k2.Ok, "E2 HTSP ghi giờ 2 → Kết quả sửa đạt 1 + chưa đạt 1 = 2 → lưu", a1.ErrorMsg + " | " + k2.Error);
+            // Gia công vẫn giữ 1 (vụ chung, bộ phận khác): giờ HTSP không dùng được cho Gia công
+            var k3 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 1, 0,
+                HandoverForm.RepairTarget((await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!, v, "GC"), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(!k3.Ok && k3.Error == SuaGhiGio.SuaVuotMsg(v, "GC", 0, 0, 1), "E3 tính theo bộ phận: giờ HTSP ghi không cho Gia công bấm Kết quả sửa", k3.Error);
+            // E4 Workflow OFF (PO2): Kết quả sửa không cần ghi giờ
+            var g2 = WtsScen.Gc(); g2.Rows.Add(WtsScen.Row(2, 2, 2, D.AddHours(7), D.AddHours(8), cat: 1)); await s.SaveGroupAsync(g2); db.Fixup();
+            var v2 = db.NgCases.List.Single(c => c.KhPlanDetailId == 2).NgCaseId;
+            var k4 = await hs.CreateRepairResultAsync(2, "GC", HandoverCell.Loi, v2, 1, 0,
+                HandoverForm.RepairTarget((await new HandoverLedgerService(db).GetLedgerForDetailAsync(2))!, v2, "GC"), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(k4.Ok, "E4 PO Workflow OFF: Kết quả sửa không ghi giờ → vẫn lưu", k4.Error);
+            // E4b OFF: ghi giờ 1 (giữ 1) rồi ghi thêm 1 → lưu + cảnh báo cộng dồn; huỷ ghi giờ làm âm → lưu + cảnh báo
+            var o1 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(11), D.AddHours(12), po: 2, vu: v2, qty: 1)); db.Fixup();
+            var o2 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(12), D.AddHours(13), po: 2, vu: v2, qty: 1)); db.Fixup();
+            var o3 = await s.SaveActivityAsync(Req(UGc, "VS", D.AddHours(13), D.AddHours(14), po: 2, vu: v2, qty: 1)); db.Fixup();
+            // giữ 1 · Kết quả sửa E4 đã bấm 1 (không ghi giờ — OFF) → còn chờ = ghi − 1: o1 (ghi 1, chờ 0) không cảnh báo, o2 (chờ 0 → 1) không cảnh báo, o3 (chờ 1 + 1 > giữ 1) cảnh báo
+            Ok(o1.Ok && o1.Warnings.Count == 0 && o2.Ok && o2.Warnings.Count == 0 && o3.Ok && o3.Warnings.Count == 1 && o3.Warnings[0].Contains("đã ghi giờ sửa 1 chiếc") && o3.Warnings[0].Contains("Workflow OFF"),
+               "E4b OFF: ghi giờ cộng dồn vượt đang giữ → vẫn lưu, 1 cảnh báo (Kết quả sửa OFF không ghi giờ cũng trừ)", (o1.ErrorMsg ?? "") + " | " + (o2.ErrorMsg ?? "") + string.Join(" / ", o2.Warnings) + " | " + (o3.ErrorMsg ?? "") + string.Join(" / ", o3.Warnings));
+            var a3 = db.WorkerActivityLogs.List.Where(a => !a.IsVoided && a.RefKhPlanDetailId == 2).OrderBy(a => a.ActivityLogId).First();
+            var od = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = a3.ActivityLogId, UserId = UGc }); db.Fixup();
+            Ok(od.Ok, "E4c OFF: huỷ dòng ghi giờ → lưu (còn ghi 2 ≥ đã bấm 1, không cảnh báo)", od.ErrorMsg);
+            // E5 vụ trước mốc: dời mốc sang ngày mai → vụ PO1 không áp luật, Gia công bấm Kết quả sửa không cần ghi giờ
+            db.SystemSettings.List.Single(x => x.SettingKey == SuaGhiGio.KeyMoc).SettingValue = D.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ss");
+            var k5 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 1, 0,
+                HandoverForm.RepairTarget((await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!, v, "GC"), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(k5.Ok && !(await SuaGhiGio.TheoPoAsync(db, 1))[(v, "GC")].ApDung, "E5 vụ tạo trước mốc (6.4 giữ như cũ) → Kết quả sửa không cần ghi giờ", k5.Error);
+            // E6 không có mốc (chưa chạy SQL 29) → luật tắt
+            db.SystemSettings.List.Clear();
+            Ok(await SuaGhiGio.MocAsync(db) == null && !await SuaGhiGio.ApDungAsync(db, v) && (await SuaGhiGio.TheoPoAsync(db, 1)).Count == 0, "E6 không có mốc → luật tắt, form không hiện dòng");
+            // E7 hàm thuần
+            Ok(SuaGhiGio.KindTinh(null) && SuaGhiGio.KindTinh(HandoverRepairKind.SuaCho) && !SuaGhiGio.KindTinh(HandoverRepairKind.Xxn) && !SuaGhiGio.KindTinh(HandoverRepairKind.XxnCho)
+               && SuaGhiGio.ParseMoc("2026-12-15T00:00:00") == new DateTime(2026, 12, 15) && SuaGhiGio.ParseMoc(" 2026-12-15 08:30 ") == new DateTime(2026, 12, 15, 8, 30, 0)
+               && SuaGhiGio.ParseMoc("") == null && SuaGhiGio.ParseMoc("abc") == null && SuaGhiGio.ParseMoc("14/12/2026") == null && SuaGhiGio.ParseMoc("01/12/2026") == null,   // chỉ năm-tháng-ngày (rà độc lập mục 8)
+               "E7 loại Kết quả sửa tính (sửa thường + 3a; XXN 1 OK / 3b không) + đọc mốc");
+        }
+
+        // [DONG17-GHI-DU] rà độc lập 14/12: (1) sửa không làm số xấu đi thì không chặn dù còn chờ đã âm · (2) Kho không áp khi huỷ · (3) sửa dòng giữ bộ phận cũ
+        //   · sửa dòng đổi vụ → vụ cũ kiểm không âm. Còn chờ âm dựng bằng Kết quả sửa thêm thẳng vào bảng (như bấm lúc Workflow OFF rồi bật ON).
+        Console.WriteLine("[X12] DONG17 — sửa / huỷ ghi giờ khi còn chờ đã âm; Kho; giữ bộ phận cũ; đổi vụ");
+        {
+            var db = await SeedAsync(); var s = WtsScen.Svc(db); var hs = new HandoverService(db);
+            db.StandardWtsTasks.List.Add(new StandardWtsTask { TaskId = 6, CategoryCode = "GHV", CategoryName = "Sửa GC + HTSP", TaskCode = "GH", TaskName = "Sửa hàng GC / HTSP", IsActive = true });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 4, CategoryCode = "GHV", ProcessGroup = "GC" });
+            db.WtsCategoryGroupMappings.List.Add(new WtsCategoryGroupMapping { MappingId = 5, CategoryCode = "GHV", ProcessGroup = "HTSP" });
+            db.SystemSettings.List.Add(new SystemSetting { SettingKey = SuaGhiGio.KeyMoc, SettingValue = D.ToString("yyyy-MM-dd") });
+            db.Fixup();
+            var g1 = WtsScen.Gc(); g1.Rows.Add(WtsScen.Row(1, 2, 4, D.AddHours(6), D.AddHours(7), cat: 1)); await s.SaveGroupAsync(g1); db.Fixup();
+            var v = db.NgCases.List.Single(c => c.KhPlanDetailId == 1).NgCaseId;
+            // GC giữ 4; gửi HTSP sửa 2 → GC giữ 2, HTSP giữ 2 (ô Hàng sửa)
+            await hs.IssueByCellAsync(1, "GC", "HTSP", 2, 1, "LOI", false, "SUA", ngCaseId: v); db.Fixup();
+            await hs.ReceiveAsync(db.HandoverTransactions.List.Last().HandoverTxId, 2, 0, null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            var r1 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(9), D.AddHours(10), po: 1, vu: v, qty: 2)); db.Fixup();
+            var a1 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            var k1 = await hs.CreateRepairResultAsync(1, "GC", HandoverCell.Loi, v, 2, 0,
+                HandoverForm.RepairTarget((await new HandoverLedgerService(db).GetLedgerForDetailAsync(1))!, v, "GC"), null, 1); db.Fixup(); db.ChangeTracker.Clear();
+            Ok(r1.Ok && a1.ProcessGroup == "GC" && k1.Ok, "F0 mã 2 bộ phận: GC + HTSP cùng giữ 2 → bộ phận GC (hoà: giữ nhiều nhất / thứ tự); GC bấm Kết quả sửa 2", r1.ErrorMsg + " | " + k1.Error + " | " + a1.ProcessGroup);
+            // F1 sửa mã giữ nguyên vụ: GC đã hết hàng (giữ 0), HTSP còn chỗ 2 → vẫn giữ bộ phận GC (không nhảy sang HTSP), không chặn oan
+            var r2 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(9), D.AddHours(10).AddMinutes(5), po: 1, vu: v, qty: 2, notes: "đổi giờ", edit: a1.ActivityLogId)); db.Fixup();
+            var a2 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            Ok(r2.Ok && a2.ProcessGroup == "GC", "F1 sửa giờ dòng giữ nguyên (mã 2 bộ phận) → lưu, vẫn bộ phận GC", r2.ErrorMsg + " | " + a2.ProcessGroup);
+            // F2 còn chờ âm sẵn (Kết quả sửa thêm 1 như bấm lúc OFF): sửa giữ nguyên → lưu; giảm 2 → 1 (xấu đi, âm) → chặn
+            db.HandoverRepairResults.List.Add(new HandoverRepairResult { HandoverRepairResultId = 9901, KhPlanDetailId = 1, GroupCode = "GC", SourceCell = HandoverCell.Loi, NgCaseId = v, QtyPass = 1, CreatedBy = 1, CreatedAt = DateTime.Now });
+            db.Fixup();
+            var r3 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(9), D.AddHours(10).AddMinutes(10), po: 1, vu: v, qty: 2, notes: "đổi giờ 2", edit: a2.ActivityLogId)); db.Fixup();
+            var a3 = db.WorkerActivityLogs.List.Last(a => !a.IsVoided);
+            Ok(r3.Ok, "F2a còn chờ đã âm (ghi 2 · sửa 3): sửa giờ giữ nguyên → lưu (không làm xấu đi)", r3.ErrorMsg);
+            var r4 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(9), D.AddHours(10).AddMinutes(10), po: 1, vu: v, qty: 1, edit: a3.ActivityLogId));
+            Ok(!r4.Ok && r4.ErrorMsg == SuaGhiGio.HuyAmMsg(v, "GC", 3, 1), "F2b giảm 2 → 1 (xấu đi, âm) → chặn", r4.ErrorMsg);
+            // F3 đổi vụ: vụ cũ còn ghi 0 < đã sửa 3 → chặn
+            var g2 = WtsScen.Gc(); g2.Rows.Add(WtsScen.Row(1, 1, 1, D.AddHours(7), D.AddHours(8), cat: 1)); await s.SaveGroupAsync(g2); db.Fixup();
+            var v2 = db.NgCases.List.Where(c => c.KhPlanDetailId == 1).Max(c => c.NgCaseId);
+            var r5 = await s.SaveActivityAsync(Req(1, "GH", D.AddHours(9), D.AddHours(10).AddMinutes(10), po: 1, vu: v2, qty: 1, edit: a3.ActivityLogId));
+            Ok(v2 != v && !r5.Ok && r5.ErrorMsg == SuaGhiGio.HuyAmMsg(v, "GC", 3, 0), "F3 sửa dòng đổi sang vụ khác → vụ cũ (đã sửa 3) còn ghi 0 → chặn", r5.ErrorMsg);
+            // F4 Kho không áp: dòng ghi giờ bộ phận Kho, Kho đã bấm Kết quả sửa nhiều hơn → huỷ dòng vẫn được
+            db.WorkerActivityLogs.List.Add(new WorkerActivityLog { ActivityLogId = 9902, WorkerId = UGc, WorkDate = DateOnly.FromDateTime(D), StartTime = D.AddHours(15), EndTime = D.AddHours(16),
+                WtsCode = "VS", WtsName = "Vệ sinh máy", RefKhPlanDetailId = 1, NgCaseId = v, Qty = 1, ProcessGroup = "KHO", CreatedAt = DateTime.Now });
+            db.HandoverRepairResults.List.Add(new HandoverRepairResult { HandoverRepairResultId = 9903, KhPlanDetailId = 1, GroupCode = "KHO", SourceCell = HandoverCell.Loi, NgCaseId = v, QtyPass = 2, CreatedBy = 1, CreatedAt = DateTime.Now });
+            db.Fixup();
+            var vk = await s.VoidRowAsync(new WtsSaveService.WtsVoidRequest { ActivityLogId = 9902, UserId = UGc }); db.Fixup();
+            Ok(vk.Ok, "F4 Kho không áp luật: huỷ dòng ghi giờ Kho (Kho đã bấm Kết quả sửa 2 > ghi 1) → được", vk.ErrorMsg);
+        }
+
         Console.WriteLine(fails == 0 ? "\nKẾT QUẢ: ĐẠT hết" : $"\nKẾT QUẢ: {fails} SAI");
         return fails == 0 ? 0 : 1;
     }

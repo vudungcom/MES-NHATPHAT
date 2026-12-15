@@ -1329,6 +1329,10 @@ namespace MES.Web.Services
                 }
                 if (row.ActivityLogId.HasValue)
                 {
+                    // [DONG17-GHI-DU 2026-12-14] dòng ghi giờ sửa đã tính cộng dồn (có bộ phận) chỉ sửa / xoá qua form "Việc không ra sản phẩm" (khoá PO + kiểm không âm).
+                    //   Nguồn: CLAUDE rà độc lập DONG17 14/12 (mục 7 — chỗ hở máy chủ, trang không đi đường này).
+                    if (await _db.WorkerActivityLogs.AsNoTracking().AnyAsync(a => a.ActivityLogId == row.ActivityLogId.Value && a.ProcessGroup != null))
+                    { row.ErrorMsg = "Dòng ghi giờ sửa (có PO + vụ + Số lượng) — sửa ở form \"Việc không ra sản phẩm\"."; return; }
                     var _nVoidA = await _db.Database.ExecuteSqlRawAsync(
                         "UPDATE WorkerActivityLogs SET IsVoided=1, VoidReason=N'Sửa lại', VoidedBy={0}, VoidedAt={1} WHERE ActivityLogId={2} AND IsVoided=0 AND WorkerId={0}",   // [WTS-VOID-PO] chỉ dòng của chính người nhập
                         grp.UserId, DateTime.Now, row.ActivityLogId.Value);
@@ -1753,6 +1757,20 @@ namespace MES.Web.Services
             return best;
         }
 
+        /// <summary>[DONG17-GHI-DU 2026-12-14] Số lượng ghi giờ tối đa của vụ (trang, chỉ hiển thị): bộ phận còn chỗ nhiều nhất = đang giữ − còn chờ sửa
+        ///   (<paramref name="con"/> từ SuaGhiGio.ConChoTheoPoAsync — chỉ vụ áp luật; vụ khác còn chờ = 0). Máy chủ kiểm lại dưới khoá PO.</summary>
+        public static decimal ActRoom(LedgerRow row, long caseId, IReadOnlyCollection<string> groups, IReadOnlyDictionary<(long Case, string Group), decimal> con)
+        {
+            decimal best = 0;
+            foreach (var g in groups)
+            {
+                var held = row.CaseHeld(caseId, g, HandoverCell.Loi) + row.CaseHeld(caseId, g, HandoverCell.Sua);
+                var room = held - Math.Max(0, con.GetValueOrDefault((caseId, g)));
+                if (room > best) best = room;
+            }
+            return best;
+        }
+
         /// <summary>[ACT-SL-VU] Các vụ (có mã) bộ phận đang giữ của 1 PO → số đang giữ.</summary>
         public static Dictionary<long, decimal> ActCasesHeld(LedgerRow row, IReadOnlyCollection<string> groups)
             => row.Cases.Keys.Where(id => id > 0).Select(id => (id, q: ActVuGiu(row, id, groups).Qty)).Where(x => x.q > 0).ToDictionary(x => x.id, x => x.q);
@@ -1876,6 +1894,7 @@ namespace MES.Web.Services
                 if (req.RefKhPlanDetailId == null) return Fail(ActQtyNoPo);
             }
             string? actOffWarn = null;
+            List<string>? _actGrps = null;   // [DONG17-GHI-DU] bộ phận có thể của dòng — chọn dưới khoá PO
             bool _giuNguyen = _oldA != null && _oldA.RefKhPlanDetailId == req.RefKhPlanDetailId && _oldA.NgCaseId == req.NgCaseId && _oldA.Qty == qty
                 && string.Equals((_oldA.WtsCode ?? "").Trim(), task.TaskCode.Trim(), StringComparison.OrdinalIgnoreCase);   // rà độc lập L1: đổi mã CV = có thể đổi bộ phận → kiểm lại
             if (req.RefKhPlanDetailId != null && !_giuNguyen)
@@ -1887,6 +1906,7 @@ namespace MES.Web.Services
                 var _codeGroups = await _db.WtsCategoryGroupMappings.AsNoTracking().Where(m => m.CategoryCode == task.CategoryCode).Select(m => m.ProcessGroup).ToListAsync();
                 var _wgW = cuA && worker != req.UserId ? await PermCheck.WtsProcessGroupsAsync(_db, worker) : wg;   // [ACT-SUA-CU] dòng người khác: nhóm của người làm
                 var _grps = ActGroups(_codeGroups, _wgW?.IsAdmin ?? false, _wgW?.Groups ?? new HashSet<string>());
+                _actGrps = _grps;   // [DONG17-GHI-DU]
                 var (_held, _hg) = ActVuGiu(_lr, req.NgCaseId.Value, _grps);
                 if (qty.Value > _held)
                 {
@@ -1939,6 +1959,62 @@ namespace MES.Web.Services
             if (actHit != null)
                 return Fail($"Trùng giờ với việc {actHit.WtsCode} {actHit.StartTime:HH:mm}–{actHit.EndTime:HH:mm} đã lưu — sửa giờ cho khỏi chồng nhau.");
 
+            // [DONG17-GHI-DU 2026-12-14] Cộng dồn Số lượng theo (bộ phận, vụ) — dưới khoá PO (Kết quả sửa cùng khoá): xem SuaGhiGio.
+            //   Dòng mới: Số lượng + còn chờ sửa ≤ đang giữ (chọn bộ phận còn chỗ nhiều nhất). Dòng cũ bị thay (sửa): còn chờ sửa sau khi sửa không âm.
+            //   Workflow OFF: chỉ cảnh báo. Dòng giữ nguyên PO + vụ + Số lượng + mã: giữ bộ phận cũ, không kiểm (dòng trước mốc vẫn không tính).
+            string? procGroup = _giuNguyen ? _oldA?.ProcessGroup : null;
+            string? _newFail = null;   // lỗi phía dòng mới — báo SAU phần dòng cũ (sửa giảm số: lời "huỷ Kết quả sửa trước" đúng nghĩa hơn)
+            {
+                var _oldCnt = _oldA != null && _oldA.ProcessGroup != null && _oldA.Qty != null && _oldA.NgCaseId != null && _oldA.RefKhPlanDetailId != null;
+                var _newCnt = !_giuNguyen && req.RefKhPlanDetailId != null && req.NgCaseId != null && qty != null && _actGrps != null;
+                var _poLock = new List<int>();
+                if (_oldCnt) _poLock.Add(_oldA!.RefKhPlanDetailId!.Value);
+                if (_newCnt) _poLock.Add(req.RefKhPlanDetailId!.Value);
+                foreach (var _pid in _poLock.Distinct().OrderBy(x => x))
+                    if (!await PoGuard.TryLockInTransactionAsync(_db, "MES_PO_" + _pid, deadlockThrows: true))
+                        return Fail("PO đang có người khác lưu — bấm Lưu lại sau vài giây.");
+                if (_newCnt)
+                {
+                    var _lr2 = await _ledger.GetLedgerForDetailAsync(req.RefKhPlanDetailId!.Value);
+                    if (_lr2 == null) return Fail("PO đã chọn không còn trong Kế hoạch — chọn lại.");
+                    var _cs = req.NgCaseId!.Value;
+                    // bộ phận: còn chỗ (đang giữ − còn chờ sửa) nhiều nhất; hoà → giữ nhiều nhất (như ACT-SL-VU)
+                    (string G, decimal Held, decimal Con) _best = ("", -1, 0);
+                    // [rà độc lập DONG17 mục 3] sửa dòng cùng vụ: giữ bộ phận cũ nếu mã mới vẫn thuộc bộ phận đó (không "nhảy" giờ sang bộ phận khác)
+                    var _cands = _oldA?.ProcessGroup is string _pg0 && _oldA.NgCaseId == _cs && _actGrps!.Contains(_pg0) ? new List<string> { _pg0 } : _actGrps!;
+                    foreach (var _g in _cands)
+                    {
+                        var _h = _lr2.CaseHeld(_cs, _g, HandoverCell.Loi) + _lr2.CaseHeld(_cs, _g, HandoverCell.Sua);
+                        var (_, _, _con) = await SuaGhiGio.TinhAsync(_db, _cs, _g, req.ActivityLogId);
+                        var _room = _h - Math.Max(0, _con);
+                        if (_best.Held < 0 || _room > _best.Held - Math.Max(0, _best.Con) || (_room == _best.Held - Math.Max(0, _best.Con) && _h > _best.Held))
+                            _best = (_g, _h, _con);
+                    }
+                    procGroup = _best.G.Length > 0 ? _best.G : null;
+                    if (procGroup != null && procGroup != "KHO" && await SuaGhiGio.ApDungAsync(_db, _cs) && qty!.Value + Math.Max(0, _best.Con) > _best.Held)   // Kho không áp (6.2 A)
+                    {
+                        var _m = SuaGhiGio.GhiVuotMsg(_cs, procGroup, _best.Held, _best.Con);
+                        if (_lr2.ApplyWorkflow) _newFail = _m;
+                        else actOffWarn ??= $"PO {_lr2.PurchaseOrder} · " + _m + OffWarnTail;
+                    }
+                }
+                if (_oldCnt && _oldA!.ProcessGroup != "KHO" && await SuaGhiGio.ApDungAsync(_db, _oldA.NgCaseId!.Value))   // Kho không áp (6.2 A — rà độc lập mục 2)
+                {
+                    var _oc = _oldA.NgCaseId!.Value; var _og = _oldA.ProcessGroup!;
+                    var (_g0, _s0, _) = await SuaGhiGio.TinhAsync(_db, _oc, _og, _oldA.ActivityLogId);
+                    var _them = req.NgCaseId == _oc && procGroup == _og && qty != null ? qty.Value : 0m;
+                    // [rà độc lập DONG17 mục 1] chỉ chặn khi lần sửa làm số XẤU đi: còn chờ sau sửa âm VÀ nhỏ hơn trước (sửa giữ nguyên / tăng không bị chặn oan)
+                    if (_g0 + _them < _s0 && _them < _oldA.Qty!.Value)
+                    {
+                        var _lo = await _ledger.GetLedgerForDetailAsync(_oldA.RefKhPlanDetailId!.Value);
+                        var _m = SuaGhiGio.HuyAmMsg(_oc, _og, _s0, _g0 + _them);
+                        if (_lo == null || _lo.ApplyWorkflow) return Fail(_m);
+                        actOffWarn ??= $"PO {_lo.PurchaseOrder} · " + _m + OffWarnTail;
+                    }
+                }
+                if (_newFail != null) return Fail(_newFail);
+            }
+
             if (req.ActivityLogId != null)
             {
                 var n = cuA   // [ACT-SUA-CU] quyền cao hơn: huỷ theo id còn hiệu lực, ghi lý do + người sửa
@@ -1964,6 +2040,7 @@ namespace MES.Web.Services
                 RefKhPlanDetailId = req.RefKhPlanDetailId,
                 NgCaseId          = req.NgCaseId,
                 Qty               = qty,   // [ACT-SL-VU]
+                ProcessGroup      = procGroup,   // [DONG17-GHI-DU] bộ phận chốt lúc lưu (null = việc chung / dòng cũ giữ nguyên)
                 CreatedAt         = DateTime.Now,
                 IsVoided          = false,
             };
@@ -2162,7 +2239,7 @@ namespace MES.Web.Services
                 //   0 dòng đổi vẫn báo xoá xong). Không số lượng → không khoá PO / K5.
                 // [L7-WTS-CU 2026-11-19] đọc dòng trước: ngày cũ / của người khác → Admin / Sửa WTS_MASTER + lý do (như dòng WTS); không quyền → báo đúng nghĩa
                 var al = await _db.WorkerActivityLogs.AsNoTracking().Where(a => a.ActivityLogId == row.ActivityLogId.Value)
-                    .Select(a => new { a.WorkerId, a.WorkDate, a.IsVoided }).FirstOrDefaultAsync();
+                    .Select(a => new { a.WorkerId, a.WorkDate, a.IsVoided, a.ProcessGroup, a.Qty, a.NgCaseId, a.RefKhPlanDetailId }).FirstOrDefaultAsync();   // [DONG17-GHI-DU] + bộ phận / vụ / Số lượng
                 if (al == null || al.IsVoided)
                 { result.ErrorMsg = "Dòng này đã bị sửa / xoá ở nơi khác (tab khác) — tải lại trang."; return result; }
                 bool cuA = al.WorkerId != row.UserId || al.WorkDate != DateOnly.FromDateTime(DateTime.Today);
@@ -2175,6 +2252,27 @@ namespace MES.Web.Services
                     }
                     if (CuReasonError(row.Reason) is string _rsA) { result.ErrorMsg = _rsA; return result; }
                 }
+                // [DONG17-GHI-DU 2026-12-14] dòng ghi giờ sửa đã tính cộng dồn: huỷ làm còn chờ sửa âm (đã bấm Kết quả sửa nhiều hơn số còn ghi) → chặn
+                //   (Workflow OFF: cảnh báo). Khoá PO trong giao dịch (Kết quả sửa cùng khoá). Dòng không tính: như cũ, không khoá.
+                string? _offA = null;
+                await using var trxA = al.ProcessGroup != null && al.Qty != null && al.NgCaseId != null && al.RefKhPlanDetailId != null
+                    ? await _db.Database.BeginTransactionAsync() : null;
+                if (trxA != null)
+                {
+                    if (!await PoGuard.TryLockInTransactionAsync(_db, "MES_PO_" + al.RefKhPlanDetailId!.Value, deadlockThrows: true))
+                    { result.ErrorMsg = "PO đang có người khác lưu — bấm Xoá lại sau vài giây."; return result; }
+                    if (al.ProcessGroup != "KHO" && await SuaGhiGio.ApDungAsync(_db, al.NgCaseId!.Value))   // Kho không áp (6.2 A — rà độc lập mục 2)
+                    {
+                        var (_g0, _s0, _) = await SuaGhiGio.TinhAsync(_db, al.NgCaseId.Value, al.ProcessGroup!, row.ActivityLogId.Value);
+                        if (_g0 < _s0)
+                        {
+                            var _lo = await _ledger.GetLedgerForDetailAsync(al.RefKhPlanDetailId.Value);
+                            var _m = SuaGhiGio.HuyAmMsg(al.NgCaseId.Value, al.ProcessGroup!, _s0, _g0);
+                            if (_lo == null || _lo.ApplyWorkflow) { result.ErrorMsg = _m; return result; }
+                            _offA = $"PO {_lo.PurchaseOrder} · " + _m + OffWarnTail;
+                        }
+                    }
+                }
                 var nA = cuA
                     ? await _db.Database.ExecuteSqlRawAsync(   // [L7-WTS-CU] quyền cao hơn: đúng dòng còn hiệu lực, ghi lý do + người huỷ
                         "UPDATE WorkerActivityLogs SET IsVoided=1, VoidReason={3}, VoidedBy={0}, VoidedAt={1} WHERE ActivityLogId={2} AND IsVoided=0",
@@ -2184,6 +2282,8 @@ namespace MES.Web.Services
                     row.UserId, DateTime.Now, row.ActivityLogId.Value, DateTime.Today);   // cột date so với DateTime.Today (00:00) — như WorkDate = hôm nay
                 if (nA != 1)
                 { result.ErrorMsg = "Dòng này đã bị sửa / xoá ở nơi khác (tab khác) — tải lại trang."; return result; }
+                if (trxA != null) await trxA.CommitAsync();   // [DONG17-GHI-DU]
+                if (_offA != null) result.Warnings.Add(_offA);
                 result.Ok = true;
                 return result;
             }

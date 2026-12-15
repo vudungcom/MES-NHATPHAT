@@ -1,0 +1,9 @@
+﻿[PH1112C-RANGBUOC] Thử ràng buộc CHECK trên DB MES (chỉ đọc) với mọi giá trị code ghi: 176 phép · CHO 170 · CHAN 0 · KHÔNG CÓ RÀNG BUỘC 6 · LỖI THỬ 0 · CHECK ĐANG TẮT 0
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = NULL · nguồn code: việc chung / dòng cũ
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = 'KHO' · nguồn code: WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = 'GC' · nguồn code: WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = 'HTSP' · nguồn code: WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = 'KCS' · nguồn code: WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)
+  KHONG CO RANG BUOC  CK_WorkerActivityLogs_ProcessGroup (ProcessGroup) = 'PKG' · nguồn code: WtsSaveService [DONG17-GHI-DU] (HandoverLedgerService.GroupCodes)
+  (chỉ để biết) CHECK khác trên các bảng này, không phải giá trị code: CHK_HandoverReceive_Qty, CHK_HandoverTx_QtyIssued, CK_HandoverNgReports_Qty, CK_HandoverRepairResults_Qty, CK_HandoverTransactions_QtyClosed, CK_HandoverTransactions_SourceReceive_NgReturn, CK_WorkerActivityLogs_EndAfterStart, CK_WorkerActivityLogs_NgCase_NeedPo, CK_WtsProductionLogs_EndAfterStart, CK_WtsProductionLogs_QtyNonNegative
+KẾT QUẢ RÀNG BUỘC: SAI — DB chặn giá trị code ghi (gói mới thêm giá trị mà chưa có SQL?) → gửi file cho Claude

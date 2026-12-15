@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using MES.Web.Data;
+using MES.Web.Data.Entities;   // [XXN-GHI-NHO] HandoverRepairKind
 
 namespace MES.Web.Services
 {
@@ -385,7 +386,7 @@ namespace MES.Web.Services
                     {
                         if (GonOver()) return false;
                         // làm được thật như trên trang: huỷ phiếu chỉ khi phiếu không còn lần nhận; huỷ Kết quả sửa chỉ khi không còn lần KCS xác nhận
-                        if (st.Kind is not ("WTS" or "WTSV" or "NHAN" or "BAOLOI" or "KQSUA" or "XNSUA" or "BU") && sim.Txs.Any(t => t.Id == st.Id && t.Receives.Any())) return false;   // [H10-KET-WHY-3] + WTSV
+                        if (st.Kind is not ("WTS" or "WTSV" or "NHAN" or "BAOLOI" or "KQSUA" or "XNSUA" or "BU" or "XXNKQ") && sim.Txs.Any(t => t.Id == st.Id && t.Receives.Any())) return false;   // [H10-KET-WHY-3] + WTSV
                         if (st.Kind == "WTSV" && !sim.Wts.Any(w => w.Id == st.Id && CanRevertWts(w))) return false;   // [H10-KET-WHY-3] dòng đã xoá / đã sửa về
                         if (!StepAllowed(sim, st, Calc)) return false;   // [WHY-WTSV-TRAN 2026-11-11] bỏ bước trước làm bước WTSV sau vượt trần nhập WTS
                         if (st.Kind == "KQSUA" && sim.Repairs.Any(r => r.Id == st.Id && r.Checks.Any(c => c.Id > 0 && !c.Auto))) return false;   // [N17-KCS-BO] dòng tự xác nhận huỷ cùng Kết quả sửa
@@ -446,6 +447,7 @@ namespace MES.Web.Services
             "KQSUA"  => OpVoidRepair(d.Id),
             "XNSUA"  => OpVoidRepairCheck(d.Id),
             "BU"     => OpVoidBu(d.Id),   // [KHACH-GUI-LAI 2026-11-11]
+            "XXNKQ"  => OpVoidXxn(d.Id),  // [XXN-GHI-NHO 2026-12-14] huỷ Kết quả XXN của KCS
             _        => OpVoidIssue(d.Id),
         };
         /// <summary>[H10-KET-WHY-3] Cho bộ kiểm làm theo gợi ý trên bản sao (cùng thao tác Plan dùng).</summary>
@@ -468,7 +470,7 @@ namespace MES.Web.Services
         };
 
         static string Key(WhyStep d) => (d.Kind == "WTS" ? "W:" : d.Kind == "WTSV" ? "V:" : d.Kind == "NHAN" ? "R:" : d.Kind == "BAOLOI" ? "B:"
-                                         : d.Kind == "KQSUA" ? "K:" : d.Kind == "XNSUA" ? "X:" : d.Kind == "BU" ? "U:" : "T:") + d.Id;   // [KHACH-GUI-LAI] + U:   // [H10-KET-WHY-3] + V:   // [GN-NG-AFTER] + B:; [GC-SUA-TAI-CHO] + K: / X:
+                                         : d.Kind == "KQSUA" ? "K:" : d.Kind == "XNSUA" ? "X:" : d.Kind == "BU" ? "U:" : d.Kind == "XXNKQ" ? "Q:" : "T:") + d.Id;   // [XXN-GHI-NHO] + Q:   // [KHACH-GUI-LAI] + U:   // [H10-KET-WHY-3] + V:   // [GN-NG-AFTER] + B:; [GC-SUA-TAI-CHO] + K: / X:
 
         /// <summary>Chứng từ mới nhất đang trừ vào một trong các ô sắp âm (đã quy về việc làm được ngay: phiếu có lần nhận → lần nhận mới nhất trước).</summary>
         static WhyStep? NextCandidate(LedgerInput s, LedgerRow row, List<string> badKeys, HashSet<string> skip)
@@ -510,6 +512,13 @@ namespace MES.Web.Services
             {
                 foreach (var r in s.Repairs.Where(r => r.Id > 0 && f(r)))
                 { c.Add(StepRepair(r)); units?.Add("K:" + r.Id); }
+            }
+            // [XXN-GHI-NHO 2026-12-14] Kết quả XXN của KCS khách NG: lấy chiếc từ Chưa kiểm / Đã kiểm xong của KCS → gợi ý "huỷ Kết quả XXN" khi ô đó sắp âm.
+            //   Trước: gợi ý gỡ chặn không có bước này ("chưa lần ra chứng từ"). Nguồn: CLAUDE rà độc lập XXN-KH 13/12 (sổ XXN-GHI-NHO (1)); HÙNG 14/12 22:26 "làm tiếp cho hết".
+            void AddXxn(Func<InXxn, bool> f)
+            {
+                foreach (var x in s.Xxns.Where(x => x.Id > 0 && f(x)))
+                { c.Add(StepXxn(x)); units?.Add("Q:" + x.Id); }
             }
             void AddTx(Func<InTx, bool> f)
             {
@@ -607,10 +616,12 @@ namespace MES.Web.Services
                             AddTx(t => t.From == g && (t.Purpose == HandoverPurpose.NgReturn || t.Purpose == HandoverPurpose.HelpSend)
                                        && !HandoverLedgerService.IsTaroPhoiLoi(t, t.Purpose ?? ""));   // [KTT-PHOILOI] phiếu Taro trả phôi lỗi Kho không trừ Chưa làm HTSP (lấy từ hàng giao theo NC)
                             AddRep(b => b.Group == g && (b.Source == HandoverNgSource.Chua || b.Source == HandoverNgSource.NgW));   // [GN-NG-AFTER] · [N21-NGW] + báo lỗi NG ở WTS (báo dư ở NC giữa trừ Chưa làm)
+                            AddXxn(x => x.Group == g && x.Kind == HandoverRepairKind.KqNg && x.Source == HandoverRepairKind.SrcChua);   // [XXN-GHI-NHO] KCS khách NG lấy từ Chưa kiểm
                             break;
                         case "ConGiao":
                             AddTx(t => t.From == g && !HandoverPurpose.IsOut(t.Purpose) && HandoverCell.IssueCellOf(HandoverLedgerService.Classify(t, null), t.FromCell) == HandoverCell.Moi);
                             AddRep(b => b.Group == g && b.Source != HandoverNgSource.Chua);   // [GN-NG-AFTER] Kho phôi / đã làm chưa giao
+                            AddXxn(x => x.Group == g && x.Kind == HandoverRepairKind.KqNg && x.Source == HandoverRepairKind.SrcDa);   // [XXN-GHI-NHO] KCS khách NG lấy từ Đã kiểm xong chưa giao
                             break;
                         case "LoiGiu":
                             AddTx(t => t.From == g && t.Purpose != HandoverPurpose.NgReturn && t.SourceReceiveId == null
@@ -726,6 +737,12 @@ namespace MES.Web.Services
             => new WhyStep { Kind = "BU", Id = b.Id, At = b.At,
                 Text = $"Phiếu khách gửi bù #{b.Id} · {MES.Web.Data.Entities.NgCaseNo.Format(b.NgCaseId)} · {b.Qty:0.##} phôi" + (string.IsNullOrEmpty(b.Who) ? "" : $" · {b.Who}") + $" · {b.At:dd/MM HH:mm}" };
 
+        /// <summary>[XXN-GHI-NHO 2026-12-14] Bước gỡ "huỷ Kết quả XXN" (KCS bấm khách NG: chiếc lấy từ Chưa kiểm / Đã kiểm xong).</summary>
+        static WhyStep StepXxn(InXxn x) => new() { Kind = "XXNKQ", Id = x.Id, At = x.At,
+            Text = $"Kết quả XXN #{x.Id} · {HandoverLedgerService.GroupLabel(x.Group)} · khách {(x.Kind == HandoverRepairKind.KqNg ? "NG" : "OK")} {x.Qty:0.##} chiếc"
+                 + (x.Source == HandoverRepairKind.SrcChua ? " (lấy từ Chưa kiểm)" : x.Source == HandoverRepairKind.SrcDa ? " (lấy từ Đã kiểm xong chưa giao)" : "")
+                 + " · " + MES.Web.Data.Entities.NgCaseNo.Format(x.NgCaseId) + (string.IsNullOrEmpty(x.Who) ? "" : $" · {x.Who}") + $" · {x.At:dd/MM HH:mm}" };
+
         static WhyStep StepRepair(InRepair r)
         {
             var c0 = r.Checks.Where(x => x.Id > 0 && !x.Auto).OrderByDescending(x => x.At).ThenByDescending(x => x.Id).FirstOrDefault();   // [N17-KCS-BO] dòng tự xác nhận không huỷ riêng
@@ -751,6 +768,7 @@ namespace MES.Web.Services
                 case 'B': { var b = s.NgReps.FirstOrDefault(x => x.Id == id); return b == null ? null : StepRep(b); }
                 case 'K': { var r = s.Repairs.FirstOrDefault(x => x.Id == id); return r == null ? null : StepRepair(r); }
                 case 'U': { var b = s.Bu.FirstOrDefault(x => x.Id == id); return b == null ? null : StepBu(b); }   // [KHACH-GUI-LAI]
+                case 'Q': { var x = s.Xxns.FirstOrDefault(q => q.Id == id); return x == null ? null : StepXxn(x); }   // [XXN-GHI-NHO]
             }
             return null;
         }
@@ -767,6 +785,7 @@ namespace MES.Web.Services
                 'V' => OpWtsRevert(id),   // [H10-KET-WHY-3]
                 'B' => OpVoidNgRep(id),
                 'U' => OpVoidBu(id),   // [KHACH-GUI-LAI]
+                'Q' => OpVoidXxn(id),  // [XXN-GHI-NHO]
                 _   => OpVoidRepair(id),
             };
         }
@@ -841,6 +860,7 @@ namespace MES.Web.Services
                         "KQSUA"  => "nếu ghi sai thì huỷ Kết quả sửa này ở Lịch sử phiếu",              // [GC-SUA-TAI-CHO]
                         "XNSUA"  => "nếu xác nhận sai thì huỷ lần KCS xác nhận này ở Lịch sử phiếu",     // [GC-SUA-TAI-CHO]
                         "BU"     => "nếu nhập sai thì huỷ phiếu khách gửi bù này ở Lịch sử phiếu",        // [KHACH-GUI-LAI]
+                        "XXNKQ"  => "nếu bấm nhầm thì huỷ Kết quả XXN này ở Lịch sử phiếu",               // [XXN-GHI-NHO]
                         _      => "nếu giao sai thì huỷ phiếu này ở Lịch sử phiếu",
                     };
                     // [H10-KET-WHY-3] bước xoá / sửa lại CHÍNH dòng đã sửa ở bước trên: sửa dòng WTS = huỷ dòng cũ + dòng mới (số hiệu mới) → nói rõ để người dùng tìm đúng dòng

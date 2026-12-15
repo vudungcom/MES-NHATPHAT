@@ -35,6 +35,8 @@ public static class Nang
         ("loi_n22",     "hàng lỗi + Sửa phiếu / Sửa lần nhận / Đổi loại lỗi (N22)", new[] { ("LOI", "1"), ("N22", "20") }),   // [N22-FUZZ 2026-11-25] G-B
         // [XXN-FUZZ 2026-12-13] mục XXN khách hàng (1 OK / 3b chờ XXN / 3a phải chặn) + KCS Kết quả XXN OK / NG + huỷ — khách Câu hỏi 8 (8.2–8.4 A)
         ("loi_xxn",     "hàng lỗi + XXN khách hàng (chờ XXN, Kết quả XXN của KCS)", new[] { ("LOI", "1"), ("XXN", "30"), ("NGREP", "20") }),
+        // [DONG17-GHI-DU 2026-12-14] "ghi đủ giờ sửa mới giao": có mốc áp luật, bộ kiểm ghi giờ sửa đủ / thiếu trước Kết quả sửa + huỷ dòng ghi giờ (hàm thật)
+        ("loi_dong17",  "hàng lỗi + ghi đủ giờ sửa mới giao (ghi giờ trước Kết quả sửa, huỷ ghi giờ)", new[] { ("LOI", "1"), ("KQSUA", "8"), ("FORM23", "40"), ("XXN", "20"), ("DONG17", "0.7") }),
     };
 
     public static async Task<int> Run(string[] args)

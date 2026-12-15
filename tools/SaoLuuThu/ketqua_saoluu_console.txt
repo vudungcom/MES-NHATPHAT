@@ -1,0 +1,1 @@
+Thiếu duong-dan.txt (dòng 1: thư mục theo máy SQL, dòng 2: theo máy chạy tool).

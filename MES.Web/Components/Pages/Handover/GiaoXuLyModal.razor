@@ -92,6 +92,10 @@
     [Parameter] public List<string> Groups { get; set; } = new();
     [Parameter] public int UserId { get; set; }
     [Parameter] public List<NgCategory> Cats { get; set; } = new();
+    /// <summary>[DONG17-GHI-DU 2026-12-14] (vụ, bộ phận) → (áp luật, đã ghi giờ sửa, còn được bấm Kết quả sửa) — trang đọc lúc mở form, chỉ hiển thị.</summary>
+    [Parameter] public Dictionary<(long Case, string Group), (bool ApDung, decimal DaGhi, decimal ConCho)> GhiGio { get; set; } = new();
+    /// <summary>[DONG17-GHI-DU] Có mốc áp luật (SQL 29) — lỗi mới phát hiện chọn sửa ngay thì báo sớm (chưa có mã vụ nên chưa ghi giờ được).</summary>
+    [Parameter] public bool GhiGioOn { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     /// <summary>Đã lưu (trang đóng form + tải lại PO).</summary>
     [Parameter] public EventCallback<int> OnSaved { get; set; }
@@ -158,6 +162,18 @@
     bool IsNho => !IsTot && _action == HandoverForm.BNho;
     bool IsTra => !IsTot && _action == HandoverForm.BTra;
     bool IsSua => Act == HandoverForm.ASua;
+    // [DONG17-GHI-DU 2026-12-14] "ghi đủ giờ sửa mới giao" (khách 12/12 Câu hỏi 6 A): Kết quả sửa ≤ số đã ghi giờ sửa chưa bấm — Kho không áp, Workflow OFF không chặn,
+    //   vụ trước mốc áp luật giữ như cũ. Chỉ hiển thị + chặn sớm; máy chủ kiểm lại (HandoverService.CreateRepairResultOnceAsync).
+    (bool ApDung, decimal DaGhi, decimal ConCho)? GhiGioOf => Case != null && Case.Id > 0 && _group != "KHO" && Row.ApplyWorkflow
+        && GhiGio.TryGetValue((Case.Id, _group), out var gv) && gv.ApDung ? gv : null;
+    decimal? GhiGioCon => GhiGioOf is { } g ? Math.Max(0, g.ConCho) : null;
+    string? GhiGioLine => GhiGioOf is { } g ? $"Đã ghi giờ sửa {g.DaGhi:0.##} chiếc · còn được bấm Kết quả sửa {Math.Max(0, g.ConCho):0.##} chiếc (ghi giờ ở Nhập WTS → Việc không ra sản phẩm)." : null;
+    /// <summary>[DONG17-GHI-DU — rà độc lập mục 4] Lỗi mới phát hiện (vụ sinh cùng lần lưu) + Workflow ON + có mốc: chưa ghi giờ sửa được → báo trước khi nhập.</summary>
+    bool GhiGioFresh => GhiGioOn && IsFresh && Row.ApplyWorkflow && _group != "KHO";
+    bool XxnA2Fresh => IsXxn && _xxnOpt == HandoverForm.XxnSauA;
+    const string GhiGioFreshText = "Lỗi mới phát hiện: chưa có mã vụ nên chưa ghi giờ sửa được (luật \"ghi đủ giờ sửa mới giao\") — chọn \"Giữ lại, xử lý sau\", ghi giờ sửa ở Nhập WTS → Việc không ra sản phẩm, rồi mới Sửa tại bộ phận mình. Chiếc sửa chưa đạt vẫn lưu được (ở lại ô Hàng lỗi).";
+    string GhiGioCls => GhiGioCon is decimal gc0 && _pass + SuaFailSent > gc0 ? "small mb-2 text-danger" : "small mb-2 text-primary";
+    string GhiGioVuotText => $"Sửa đạt + chưa đạt vượt số đã ghi giờ sửa chưa bấm ({GhiGioCon:0.##}) — ghi giờ sửa ở Nhập WTS → Việc không ra sản phẩm trước.";
     // [XXN-KH 2026-12-13] Nút "Xin xác nhận KH (XXN)" — mục riêng 3 lựa chọn (mockup Câu hỏi 8, khách chốt 8.2–8.4 A 12/12 20:09; Hùng 12/12 16:06).
     //   1 · OK = đi như sửa đạt (Kết quả sửa loại XXN, không cần ghi giờ sửa) · 2 · NG = nút Trả khách · 3a sửa xong rồi XXN (chờ khách tích lại 8.1 — xám)
     //   · 3b không sửa, chỉ XXN sau gia công (Kết quả sửa loại XXNCHO: chiếc đi tiếp như hàng mới, mã vụ chờ XXN, KCS bấm Kết quả XXN ở bảng).
@@ -307,7 +323,10 @@
             if (_pass < 0 || _fail < 0) return "Số sửa đạt / chưa đạt không được âm.";
             if (_pass + SuaFailSent <= 0) return "Nhập số sửa đạt" + (SuaFailInput ? " hoặc chưa đạt." : ".");
             if (_pass + SuaFailSent > Have) return $"Sửa đạt + chưa đạt vượt tối đa {Have:0.##}.";
+            if (GhiGioCon is decimal gc && _pass + SuaFailSent > gc) return GhiGioVuotText;   // [DONG17-GHI-DU]
+            if (GhiGioFresh && _pass > 0) return GhiGioFreshText;   // [DONG17-GHI-DU] lỗi mới: chỉ phần đạt ghi Kết quả sửa
         }
+        else if (GhiGioFresh && XxnA2Fresh) return GhiGioFreshText;   // [DONG17-GHI-DU] 3a lỗi mới (a.2)
         else if (IsXxn && XxnOptWhy(_xxnOpt) is string xw) return xw;   // [XXN-KH] chưa chọn / lựa chọn xám
         else if (_qty <= 0) return "Nhập số lượng.";
         else if (_qty > Have) return $"Số lượng vượt tối đa {Have:0.##}.";
@@ -867,6 +886,14 @@
             Tối đa @Have.ToString("0.##"). Đạt → vào thẳng ô đạt (không cần KCS xác nhận).
             @SuaFailHint
         </div>
+        if (GhiGioFresh)
+        {
+            <div class="small mb-2 text-danger">@GhiGioFreshText</div>
+        }
+        if (GhiGioLine != null)
+        {
+            <div class="@GhiGioCls">@GhiGioLine</div>
+        }
         if (_pass + SuaFailSent > Have)
         {
             <div class="small text-danger mb-2">Đạt + chưa đạt vượt tối đa @Have.ToString("0.##") — phần mềm sẽ không cho lưu.</div>

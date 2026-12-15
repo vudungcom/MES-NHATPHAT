@@ -584,6 +584,31 @@ public static partial class SuaScen
         }
 
         Console.WriteLine();
+        // [XXN-GHI-NHO 2026-12-14] (1) gợi ý gỡ chặn (GN-WHY) có bước "huỷ Kết quả XXN" khi Kết quả XXN NG đang dùng Chưa kiểm của KCS; (4) Sửa lần nhận
+        //   coi Kết quả XXN của bên nhận là "đã dùng sau lần nhận". Nguồn: CLAUDE rà độc lập XXN-KH 13/12 (sổ XXN-GHI-NHO); HÙNG 14/12 22:26 "làm tiếp cho hết".
+        Console.WriteLine("[X16] (XXN-GHI-NHO) huỷ lần KCS nhận khi Kết quả XXN NG đã lấy chiếc từ Chưa kiểm → gợi ý có bước huỷ Kết quả XXN; làm theo gợi ý thì huỷ được");
+        {
+            var (db, svc) = await PreGcNc1();
+            await Form(svc, r => { r.UserId = Gc; r.Group = "GC"; r.Kind = HandoverForm.Loi; r.Pos = "NC:NC2"; r.Action = HandoverForm.AXxn; r.XxnOpt = HandoverForm.XxnSauB; r.Qty = 1; r.CatId = 1; });
+            var vu = db.NgCases.List.Last().NgCaseId;
+            foreach (var nc in new[] { "NC2", "NC3" }) await VuHelp.Wts(db, "GC", nc, null, 10, 0, Gc, 0);
+            await svc.IssueByCellAsync(1, "GC", "KCS", 10, Gc, "MOI", false, "MOI");
+            await svc.ReceiveAsync(LastTx(db), 10, 0, null, Kcs);
+            var rid = db.HandoverReceives.List.Last().ReceiveId;
+            var n1 = await svc.SaveXxnResultAsync(1, vu, HandoverRepairKind.KqNg, 1, HandoverRepairKind.SrcChua, null, Kcs);
+            var xid = db.HandoverXxns.List.Last().HandoverXxnId;
+            db.HandoverXxns.List.Last().CreatedAt = db.HandoverReceives.List.Single(r => r.ReceiveId == rid).ReceivedAt.AddSeconds(5);
+            var info = await svc.GetEditInfoAsync(1);
+            Ok(info.RecvUsed.TryGetValue(rid, out var used) && used.Contains($"Kết quả XXN #{xid}"), "(4) Lịch sử: lần KCS nhận đã dùng sau (Kết quả XXN) → nút Sửa lần nhận xám + lý do", used);
+            var sig = await FullSig(db);
+            var v1 = await svc.VoidReceiveAsync(rid, "nhận nhầm", 1, new[] { "KHO", "GC", "HTSP", "KCS", "PKG" });
+            Ok(n1.Ok && !v1.Ok && v1.Error.Contains($"Kết quả XXN #{xid}") && v1.Error.Contains("huỷ Kết quả XXN này") && await FullSig(db) == sig,
+               "Huỷ lần KCS nhận bị K5 chặn; gợi ý có bước 'Kết quả XXN #… — nếu bấm nhầm thì huỷ Kết quả XXN này'; không ghi gì", n1.Error + " | " + v1.Error);
+            var vx = await svc.VoidXxnResultAsync(xid, "bấm nhầm", 1);
+            var v2 = await svc.VoidReceiveAsync(rid, "nhận nhầm", 1, new[] { "KHO", "GC", "HTSP", "KCS", "PKG" });
+            Ok(vx.Ok && v2.Ok, "Làm theo gợi ý: huỷ Kết quả XXN rồi huỷ lần nhận được", vx.Error + " | " + v2.Error);
+        }
+
         Console.WriteLine(fails == 0 ? "KẾT QUẢ: ĐẠT hết" : $"KẾT QUẢ: {fails} SAI");
         return fails == 0 ? 0 : 1;
     }

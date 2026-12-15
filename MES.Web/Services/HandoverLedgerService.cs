@@ -3132,7 +3132,7 @@ namespace MES.Web.Services
                     cs.DetectGroup = ps?.Group; cs.At = ps?.At;
                 }
                 if (cs.Lech != 0)
-                    row.G(cs.DetectGroup ?? "KHO").Warnings.Add($"{cs.No}: sinh ra {cs.SinhRa:0.##}{(cs.BuVao != 0 ? $" + phôi bù giao theo vụ {cs.BuVao:0.##}" : "")} khác giữ + chuyển + đã xử lý + huỷ + trả khách (lệch {cs.Lech:0.##}) — báo lại để kiểm");
+                    row.G(cs.DetectGroup ?? "KHO").Warnings.Add($"{cs.No}: sinh ra {cs.SinhRa:0.##}{(cs.BuVao != 0 ? $" + phôi bù giao theo vụ {cs.BuVao:0.##}" : "")} khác giữ + chuyển{(cs.ChoXxn != 0 ? " + chờ XXN" : "")} + đã xử lý + huỷ + trả khách (lệch {cs.Lech:0.##}) — báo lại để kiểm");   // [XXN-GHI-NHO 2026-12-14] chữ có "chờ XXN" (công thức Lech đã trừ từ XXN-KH). Nguồn: CLAUDE rà độc lập XXN-KH 13/12; HÙNG 14/12 22:26
                 // [LAMHO-OFF 2026-11-09] Vụ làm hộ (chiếc của chuỗi Gia công) mà đã vào ô hàng đạt / ô Hàng sửa / Kết quả sửa của nhóm khác Gia công: Workflow ON máy chủ chặn,
                 //   OFF lưu được (họ tự kiểm soát) → cảnh báo trên sổ nhóm đó (dữ liệu cũ trước khi có chặn cũng hiện). Không đổi phép tính số.
                 //   Nguồn: HÙNG 09/11 08:21 + 09:18 OK (Gói 12).

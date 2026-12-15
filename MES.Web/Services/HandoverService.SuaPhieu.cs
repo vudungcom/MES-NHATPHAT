@@ -445,6 +445,12 @@ namespace MES.Web.Services
             var ks = await _db.HandoverRepairResults.AsNoTracking().Where(x => x.KhPlanDetailId == po && !x.IsVoided)
                 .Select(x => new { x.HandoverRepairResultId, x.GroupCode, x.CreatedAt }).ToListAsync();
             list.AddRange(ks.Select(x => new UsedDoc(x.GroupCode, x.CreatedAt, $"{HandoverLedgerService.GroupLabel(x.GroupCode)} đã ghi Kết quả sửa #{x.HandoverRepairResultId} ({x.CreatedAt:dd/MM HH:mm}) sau lần nhận")));
+            // [XXN-GHI-NHO 2026-12-14] Kết quả XXN của KCS (khách NG lấy chiếc từ Chưa kiểm / Đã kiểm xong) cũng là "đã dùng hàng sau lần nhận".
+            //   Trước: không tính → KCS Sửa lần nhận (giảm số) lọt kiểm "đã dùng" (Workflow ON: K5 vẫn chặn khi âm; OFF chỉ cảnh báo).
+            //   Nguồn: CLAUDE rà độc lập XXN-KH 13/12 (sổ XXN-GHI-NHO (4)); HÙNG 14/12 22:26 "làm tiếp cho hết".
+            var xs = await _db.HandoverXxns.AsNoTracking().Where(x => x.KhPlanDetailId == po && !x.IsVoided)
+                .Select(x => new { x.HandoverXxnId, x.GroupCode, x.CreatedAt }).ToListAsync();
+            list.AddRange(xs.Select(x => new UsedDoc(x.GroupCode, x.CreatedAt, $"{HandoverLedgerService.GroupLabel(x.GroupCode)} đã bấm Kết quả XXN #{x.HandoverXxnId} ({x.CreatedAt:dd/MM HH:mm}) sau lần nhận")));
             return list;
         }
 

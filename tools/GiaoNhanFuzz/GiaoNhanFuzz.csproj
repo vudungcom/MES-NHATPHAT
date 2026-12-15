@@ -36,6 +36,7 @@
     <Compile Include="../../MES.Web/Services/StandardWtsTaskService.cs" />
     <Compile Include="../../MES.Web/Services/WtsCategoryGroupMappingService.cs" />
     <Compile Include="../../MES.Web/Services/WtsSaveService.cs" />
+    <Compile Include="../../MES.Web/Services/SuaGhiGio.cs" />   <!-- [DONG17-GHI-DU 2026-12-14] ghi đủ giờ sửa mới giao -->
     <Compile Include="../../MES.Web/Services/WorkMinutesService.cs" />   <!-- [ML17-XN] hàm phút chung -->
     <Compile Include="../../MES.Web/Services/WtsReportService.cs" />   <!-- [ML17-XN] báo cáo = trang -->
     <Compile Include="../../MES.Web/Services/MachineEfficiencyService.cs" />
